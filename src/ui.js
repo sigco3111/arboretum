@@ -4,6 +4,7 @@ import { ZONES } from './world.js'
 import {
   state, spec, zone, SEASONS, yearOf, dayOfSeason, GRADES,
   plantSeed, sellSeedling, fulfillOrder, visitorCapacity,
+  waterSeedling, waterAll, plantAllBeds, sellReady,
 } from './sim.js'
 
 const $ = (id) => document.getElementById(id)
@@ -84,6 +85,7 @@ function renderPlant(body) {
       <div class="nm">${s.ko}</div>
       <div class="lat">${s.hint}</div>
       <div class="cost">씨앗 ${won(seedCost)}</div>
+      <button class="btn ghost" data-seed-all="${s.id}" style="margin-top:6px;font-size:11px;padding:4px 8px">빈 상자에 모두 심기</button>
     </div>`
   }).join('')
   body.innerHTML = `
@@ -101,6 +103,18 @@ function renderPlant(body) {
         ctx.actions.refreshNursery()
         rerenderIfOpen()
       } else toast('자금이 부족합니다')
+    }
+  })
+  body.querySelectorAll('[data-seed-all]').forEach((el) => {
+    el.onclick = (e) => {
+      e.stopPropagation()
+      const s = spec(el.dataset.seedAll)
+      const n = plantAllBeds(s.id, ctx.beds.length)
+      if (n > 0) {
+        toast(`${s.ko} 씨앗 ${n}개를 모두 심었습니다`)
+        ctx.actions.refreshNursery()
+        rerenderIfOpen()
+      } else toast(state.nursery.length >= ctx.beds.length ? '묘목장이 가득 찼습니다' : '자금이 부족합니다')
     }
   })
   body.querySelectorAll('[data-nursery]').forEach((el) => {
@@ -169,13 +183,17 @@ function renderMgmt(body) {
     ? state.nursery.map((n, i) => {
         const price = Math.round(n.spec.cost * 0.5 * [1, 1.8, 3.2][n.grade])
         return `<div class="mrow"><div class="rowline"><h3>${n.spec.ko} · ${GRADES[n.grade]}</h3>
-          <button class="btn ghost" data-sell="${i}">${won(price)}에 판매</button></div>
+          <span><button class="btn ghost" data-water="${i}" ${n.moist > 0.95 ? 'disabled' : ''}>물 주기</button>
+          <button class="btn ghost" data-sell="${i}">${won(price)}에 판매</button></span></div>
           <p>수분 ${Math.round(n.moist * 100)}% · 성장 ${Math.round(n.growth / 2 * 100)}%</p></div>`
       }).join('')
     : '<p style="font:400 12px \'Noto Sans KR\';color:var(--ink-soft);padding:8px 2px">묘목장이 비어 있습니다.</p>'
   body.innerHTML = `
-    <div class="mrow"><div class="rowline"><h3>자동 위임</h3><button class="tgl ${state.auto ? 'on' : ''}" id="m-auto"><i></i></button></div>
-      <p>물 주기, 여유 자금으로 씨앗 심기, 묘목장이 꽉 차면 최고급 묘목 판매까지 맡깁니다.</p></div>
+    <div class="mrow"><div class="rowline"><h3>자동 위임</h3><button class="tgl ${state.auto.on ? 'on' : ''}" id="m-auto"><i></i></button></div>
+      <p>선택한 일만 맡깁니다.</p>
+      <div class="rowline" style="margin-top:6px"><span style="font:500 12.5px 'Noto Sans KR'">물 주기</span><button class="tgl ${state.auto.water ? 'on' : ''}" id="m-auto-water"><i></i></button></div>
+      <div class="rowline" style="margin-top:6px"><span style="font:500 12.5px 'Noto Sans KR'">여유 자금으로 씨앗 심기</span><button class="tgl ${state.auto.plant ? 'on' : ''}" id="m-auto-plant"><i></i></button></div>
+      <div class="rowline" style="margin-top:6px"><span style="font:500 12.5px 'Noto Sans KR'">꽉 차면 최고급 묘목 판매</span><button class="tgl ${state.auto.sell ? 'on' : ''}" id="m-auto-sell"><i></i></button></div></div>
 
     <div class="mrow"><h3>입장료 <span class="val">${won(state.admission)}</span></h3>
       <input type="range" id="m-adm" min="0" max="5000" step="250" value="${state.admission}">
@@ -201,9 +219,27 @@ function renderMgmt(body) {
       ${SPECIES.filter((s) => !state.unlockedSpecies.includes(s.id)).map((s) => `<button class="btn ghost" data-unlock="${s.id}" style="margin:4px 4px 0 0" ${state.money < s.cost ? 'disabled' : ''}>${s.ko} ${won(s.cost)}</button>`).join('') || '<p>모든 씨앗을 개방했습니다.</p>'}</div>
 
     <div class="mrow"><h3>묘목 주문 게시판</h3>${orderRows || '<p>새 주문을 기다리는 중입니다.</p>'}</div>
-    <div class="mrow"><h3>묘목 판매</h3>${sellRows}</div>
+    <div class="mrow"><h3>묘목 관리</h3>
+      <div style="margin-bottom:8px">
+        <button class="btn ghost" id="m-water-all" ${state.nursery.length ? '' : 'disabled'}>모두 물 주기</button>
+        <button class="btn ghost" id="m-sell-ready" ${state.nursery.some((n) => n.growth >= 2) ? '' : 'disabled'}>완성 묘목 모두 판매</button>
+      </div>${sellRows}</div>
   `
-  $('m-auto').onclick = () => { state.auto = !state.auto; toast(state.auto ? '자동 위임을 켰습니다' : '자동 위임을 껐습니다'); rerenderIfOpen() }
+  $('m-auto').onclick = () => { state.auto.on = !state.auto.on; toast(state.auto.on ? '자동 위임을 켰습니다' : '자동 위임을 껐습니다'); rerenderIfOpen() }
+  for (const [id, key] of [['m-auto-water', 'water'], ['m-auto-plant', 'plant'], ['m-auto-sell', 'sell']])
+    $(id).onclick = () => { state.auto[key] = !state.auto[key]; rerenderIfOpen() }
+  $('m-water-all').onclick = () => {
+    const c = waterAll()
+    toast(c ? `묘목 ${c}개에 물을 줬습니다` : '모든 묘목의 수분이 충분합니다')
+    rerenderIfOpen()
+  }
+  $('m-sell-ready').onclick = () => {
+    const { count, total } = sellReady()
+    if (count) {
+      toast(`완성 묘목 ${count}개 판매 +${won(total)}`)
+      ctx.actions.refreshNursery(); rerenderIfOpen()
+    } else toast('주문에 필요 없는 완성 묘목이 없습니다')
+  }
   $('m-adm').oninput = (e) => { state.admission = Number(e.target.value); rerenderIfOpen() }
   const prem = $('m-prem')
   if (prem) prem.oninput = (e) => { state.premiumTicket = Number(e.target.value); rerenderIfOpen() }
@@ -222,6 +258,13 @@ function renderMgmt(body) {
     const s = spec(b.dataset.unlock)
     state.money -= s.cost; state.unlockedSpecies.push(s.id)
     toast(`${s.ko} 씨앗을 개방했습니다`); rerenderIfOpen()
+  })
+  body.querySelectorAll('[data-water]').forEach((b) => b.onclick = () => {
+    const n = state.nursery[Number(b.dataset.water)]
+    if (!n) return
+    waterSeedling(n)
+    toast(`${n.spec.ko} 묘목에 물을 줬습니다`)
+    rerenderIfOpen()
   })
   body.querySelectorAll('[data-sell]').forEach((b) => b.onclick = () => {
     const n = state.nursery[Number(b.dataset.sell)]

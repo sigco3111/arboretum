@@ -434,7 +434,12 @@ function loop() {
   const dtDays = sdt / DAY_SECONDS
   if (state.speed > 0) {
     const events = tick(dtDays, grove.trees)
-    for (const ev of events) if (ev.type === 'grade') UI.toast(`${ev.n.spec.ko} 묘목이 ${['일반', '우수', '최고급'][ev.n.grade]} 등급이 되었습니다`)
+    for (const ev of events) {
+      if (ev.type === 'grade') UI.toast(`${ev.n.spec.ko} 묘목이 ${['일반', '우수', '최고급'][ev.n.grade]} 등급이 되었습니다`)
+      else if (ev.type === 'ready') UI.toast(`${ev.n.spec.ko} 묘목이 다 자랐습니다 — 정원에 옮겨심거나 판매하세요`)
+      else if (ev.type === 'order') UI.toast(`새 주문: ${spec(ev.o.specId).ko} ${ev.o.qty}개 · 보상 ${ev.o.reward.toLocaleString()}원`)
+      else if (ev.type === 'expired') UI.toast(`주문 하나가 기한 만료로 사라졌습니다`)
+    }
     tickGrowth()
     const did = autoTick(null, world.beds)
     for (const d of did) UI.toast('[위임] ' + d)

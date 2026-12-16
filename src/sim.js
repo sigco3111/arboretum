@@ -22,7 +22,7 @@ export const state = {
   donationBoxes: { A: false, B: false, C: false },
   admission: 1000,
   premiumTicket: 2000, // zone C extra
-  auto: false,
+  auto: { on: false, water: true, plant: true, sell: true },
   totalVisitors: 0,
   totalEarned: 0,
   stats: { sold: 0, planted: 0, ordersDone: 0 },
@@ -82,6 +82,10 @@ function tickNursery(dtDays, events) {
       n.grade++
       events.push({ type: 'grade', n })
     }
+    if (n.growth >= 2 && !n.readyNotified) {
+      n.readyNotified = true
+      events.push({ type: 'ready', n })
+    }
   }
 }
 
@@ -95,10 +99,13 @@ export function newOrder(day) {
   return { id: state.nextOrderId++, specId: s.id, grade, qty, daysLeft: 6, reward }
 }
 
-function tickOrders(dtDays) {
+function tickOrders(dtDays, events) {
   for (const o of [...state.orders]) {
     o.daysLeft -= dtDays
-    if (o.daysLeft <= 0) state.orders.splice(state.orders.indexOf(o), 1)
+    if (o.daysLeft <= 0) {
+      state.orders.splice(state.orders.indexOf(o), 1)
+      events.push({ type: 'expired', o })
+    }
   }
 }
 
@@ -154,9 +161,13 @@ export function tick(dtDays, trees) {
   const events = []
   state.day += dtDays
   tickNursery(dtDays, events)
-  tickOrders(dtDays)
+  tickOrders(dtDays, events)
   // order board refills slowly
-  if (state.orders.length < 2 && Math.random() < dtDays * 0.25) state.orders.push(newOrder(state.day))
+  if (state.orders.length < 2 && Math.random() < dtDays * 0.25) {
+    const o = newOrder(state.day)
+    state.orders.push(o)
+    events.push({ type: 'order', o })
+  }
   // reputation drift toward diversity-based baseline
   const div = new Set(trees.map((t) => t.spec.id)).size
   const baseline = Math.min(60, div * 5 + Math.floor(trees.filter((t) => t.stage === 2).length / 3))
@@ -165,14 +176,43 @@ export function tick(dtDays, trees) {
   return events
 }
 
+// ---------- bulk / watering helpers ----------
+export function waterSeedling(n) { n.moist = 1 }
+export function waterAll() {
+  let c = 0
+  for (const n of state.nursery) if (n.moist < 0.95) { n.moist = 1; c++ }
+  return c
+}
+// fill every free bed with one species; returns planted count
+export function plantAllBeds(specId, bedCount) {
+  let c = 0
+  for (let i = 0; i < bedCount; i++) {
+    if (state.nursery.some((n) => n.slot === i)) continue
+    if (!plantSeed(i, specId)) break
+    c++
+  }
+  return c
+}
+// sell ready seedlings no pending order needs; returns {count, total}
+export function sellReady() {
+  let count = 0, total = 0
+  for (const n of [...state.nursery]) {
+    if (n.growth < 2) continue
+    if (state.orders.some((o) => o.specId === n.spec.id && o.grade <= n.grade)) continue
+    total += sellSeedling(n)
+    count++
+  }
+  return { count, total }
+}
+
 // ---------- automation (위임) ----------
 export function autoTick(groveApi, nurseryBeds) {
-  if (!state.auto) return []
+  if (!state.auto?.on) return []
   const did = []
   // water dry seedlings
-  for (const n of state.nursery) if (n.moist < 0.3) n.moist = 1
+  if (state.auto.water) for (const n of state.nursery) if (n.moist < 0.3) n.moist = 1
   // plant seeds in free beds when flush
-  if (state.money > 4000) {
+  if (state.auto.plant && state.money > 4000) {
     for (let i = 0; i < nurseryBeds.length; i++) {
       if (state.nursery.some((n) => n.slot === i)) continue
       const undisc = SPECIES.filter((s) => state.unlockedSpecies.includes(s.id))
@@ -185,7 +225,7 @@ export function autoTick(groveApi, nurseryBeds) {
   }
   // sell 최고급 overflow when beds full and no matching order
   const full = state.nursery.length >= nurseryBeds.length
-  if (full) {
+  if (state.auto.sell && full) {
     const sellable = state.nursery.find(
       (n) => n.grade === 2 && !state.orders.some((o) => o.specId === n.spec.id && o.grade <= n.grade),
     )
@@ -222,5 +262,8 @@ export function load() {
 export function applySave(data) {
   const { trees, nursery, ...rest } = data
   Object.assign(state, rest)
+  if (typeof state.auto !== 'object' || state.auto === null)
+    state.auto = { on: Boolean(state.auto), water: true, plant: true, sell: true }
+  else state.auto = { on: false, water: true, plant: true, sell: true, ...state.auto }
   return { trees: trees || [], nursery: nursery || [] }
 }
