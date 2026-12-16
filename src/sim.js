@@ -7,6 +7,7 @@ import { ZONES } from './world.js'
 
 export const DAY_SECONDS = 60 // 1 game day at x1
 export const SEASON_DAYS = 10
+export const ORDER_WINDOW_DAYS = 11
 export const SEASONS = ['봄', '여름', '가을', '겨울']
 
 export const GRADES = ['일반', '우수', '최고급']
@@ -136,7 +137,7 @@ export function newOrder(day) {
   const grade = Math.min(2, Math.floor(day / 30) + (Math.random() < 0.35 ? 1 : 0))
   const qty = 1 + Math.floor(Math.random() * 2)
   const reward = Math.round(s.cost * 0.5 * GRADE_MULT[grade] * qty * 0.25)
-  return { id: state.nextOrderId++, specId: s.id, grade, qty, daysLeft: 11, reward }
+  return { id: state.nextOrderId++, specId: s.id, grade, qty, daysLeft: ORDER_WINDOW_DAYS, reward }
 }
 
 function tickOrders(dtDays, events) {

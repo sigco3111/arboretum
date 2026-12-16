@@ -1,4 +1,4 @@
-import { SAVE_KEY, snapshot, spec } from './sim.js'
+import { SAVE_KEY, ORDER_WINDOW_DAYS, snapshot, spec } from './sim.js'
 import { ZONES } from './world.js'
 
 const format = 'arboretum-save'
@@ -41,7 +41,7 @@ export function parseSaveFile(text, bedCount, radius) {
     wildlife: v => listed(v, o => shape(o, { id: x => ['butterfly', 'crow', 'rabbit', 'eagle', 'squirrel'].includes(x), zoneId: zone, day: int }), 5),
     compRewards: v => listed(v, x => [3, 5, 7, 10].includes(x), 4),
     orders: v => listed(v, o => shape(o, { id: x => int(x, 1), specId: species, grade: x => int(x, 0, 2),
-      qty: x => int(x, 1, 2), daysLeft: x => number(x, 0, 6), reward: int }), 2),
+      qty: x => int(x, 1, 2), daysLeft: x => number(x, 0, ORDER_WINDOW_DAYS), reward: int }), 2),
     nursery: v => listed(v, n => shape(n, { slot: x => int(x, 0, bedCount - 1), spec: species, grade: x => int(x, 0, 2),
       growth: x => number(x, 0, 2), moist: x => number(x, 0, 1), pest: x => number(x, 0, 1) }), bedCount)
       && new Set(v.map(n => n.slot)).size === v.length,
