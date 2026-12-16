@@ -4,7 +4,7 @@ import { SPECIES, Grove, buildModel, STAGE_DAYS, applySeasonTo, seasonEntries, a
 import { buildWorld, zoneAt, ZONES, NURSERY, PATHS, ENTRANCE, tintGround, PLOT } from './world.js'
 import { groundHeight } from './world-forest.js'
 import {
-  state, spec, seasonOf, seasonBlend, tick, autoTick, visitorCapacity, visitorVisit,
+  state, spec, seasonOf, seasonBlend, tick, autoTick, visitorCapacity, visitorVisit, zoneAppeal,
   save, load, applySave, DAY_SECONDS, takeSeedling, plantSeed, checkCompRewards,
 } from './sim.js'
 import { VisitorSystem } from './visitors.js'
@@ -212,15 +212,20 @@ function addDonationBox(zoneId) {
   })
 }
 
-// benches along the zone clearing edges (Kenney stall bench)
+// benches along the zone clearing edges (Kenney stall bench); positions are
+// registered so visitors can sit on them
+const BENCHES = {}
 function addBenches(zoneId) {
   const z = ZONES.find((x) => x.id === zoneId)
   const { x0, z0, x1, z1 } = z.rect
+  BENCHES[zoneId] = BENCHES[zoneId] || []
   for (const [fx, fz] of [[0.25, 0.12], [0.75, 0.88]]) {
     const x = x0 + (x1 - x0) * fx, zz = z0 + (z1 - z0) * fz
+    const yaw = Math.random() * Math.PI
+    BENCHES[zoneId].push({ x, z: zz, yaw })
     loadScaled('bench.gltf', 0.95).then((g) => {
       g.position.set(x, groundHeight(x, zz), zz)
-      g.rotation.y = Math.random() * Math.PI
+      g.rotation.y = yaw
       scene.add(g)
     })
   }
@@ -281,7 +286,8 @@ async function boot() {
   world = buildWorld(scene, renderer)
   grove = new Grove(scene)
   nurseryGrove = new Grove(scene)
-  visitors = new VisitorSystem(scene, PATHS.trail, ENTRANCE)
+  visitors = new VisitorSystem(scene, PATHS.trail, ENTRANCE, BENCHES)
+  if (TEST) window.__vis = visitors
   world.bgSeason = seasonEntries(world.bgModels)
   world.bgSeasonById = new Map(world.bgModelIds.map((id, i) => [id, world.bgSeason[i]]))
   for (const z of ZONES) addBenches(z.id)
@@ -444,6 +450,18 @@ function tickVisitorFlow(dt) {
   }
 }
 
+// ---------- visitor reaction bubbles ----------
+const bubbles = []
+const BUBBLE_V = new T.Vector3()
+function makeBubble(ch, color) {
+  const el = document.createElement('div')
+  el.className = 'bubble'
+  el.textContent = ch
+  el.style.color = color
+  document.getElementById('bubbles').appendChild(el)
+  return el
+}
+
 // ---------- main loop ----------
 let last = performance.now()
 let windT = 0
@@ -453,7 +471,7 @@ function loop() {
   const now = performance.now()
   const dt = Math.min(0.1, (now - last) / 1000)
   last = now
-  const sdt = dt * state.speed
+  const sdt = dt * state.speed * (TEST && PARAMS.has('turbo') ? 12 : 1)
 
   const dtDays = sdt / DAY_SECONDS
   if (state.speed > 0) {
@@ -473,6 +491,22 @@ function loop() {
     refreshNursery()
   }
   tickVisitorFlow(sdt)
+  // zone reactions: appeal decides ♡ or a grey grumble over the visitor's head
+  for (const { v, zoneId } of visitors.drainReactions()) {
+    const a = zoneAppeal(zoneId, grove.trees)
+    if (a >= 4) { visitors.react(v, 'yes'); bubbles.push({ v, el: makeBubble('♥', '#e2607a'), until: now + 2500 }) }
+    else if (a <= 1.5) { visitors.react(v, 'no'); bubbles.push({ v, el: makeBubble('…', '#8a8f98'), until: now + 2500 }) }
+  }
+  // project bubbles above heads
+  for (const b of [...bubbles]) {
+    if (now > b.until || b.v.done) { b.el.remove(); bubbles.splice(bubbles.indexOf(b), 1); continue }
+    b.v.mesh.getWorldPosition(BUBBLE_V)
+    BUBBLE_V.y += 2.1
+    BUBBLE_V.project(camera)
+    if (BUBBLE_V.z > 1) { b.el.style.opacity = '0'; continue }
+    b.el.style.opacity = '1'
+    b.el.style.transform = `translate(${((BUBBLE_V.x * 0.5 + 0.5) * innerWidth) | 0}px, ${((-BUBBLE_V.y * 0.5 + 0.5) * innerHeight) | 0}px) translate(-50%,-100%)`
+  }
 
   const k = seasonOf(state.day)
   const f = seasonBlend(state.day)
