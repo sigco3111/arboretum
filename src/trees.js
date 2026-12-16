@@ -1,5 +1,6 @@
 // Species registry + engine model cache + instanced rendering + seasons.
 import * as T from 'three'
+import { isCherryBloomSeason } from './ecology-rules.js'
 import { createTree, rules } from '../vendor/treegen/src/index.js'
 
 export const SPECIES = [
@@ -44,11 +45,11 @@ const EVERGREEN_FORMS = new Set(['pine', 'needle', 'scale'])
 const cache = new Map()
 export const TREE_COUNT = () => cache.size
 
-export function buildModel(spec, stage, seed = 7) {
-  const key = spec.id + '|' + stage
+export function buildModel(spec, stage, seed = 7, bareBloom = false) {
+  const key = spec.id + '|' + stage + (bareBloom ? '|leaves' : '')
   if (cache.has(key)) return cache.get(key)
   const recipe = stageRecipe(spec.name, seed, stage)
-  const tree = createTree({ ...recipe, resolution: 128 })
+  const tree = createTree({ ...recipe, ...(bareBloom ? { organ: 'none' } : {}), resolution: 128 })
   const p = tree.parameters
   const entry = {
     tree,
@@ -149,8 +150,10 @@ export function seasonEntries(models) {
 // One InstancedMesh pair per species|stage. Trees are logical records with
 // species, stage, position, yaw, scale.
 export class Grove {
-  constructor(scene) {
+  constructor(scene, seasonal = false) {
     this.scene = scene
+    this.seasonal = seasonal
+    this.bloom = true
     this.slots = new Map() // key -> { meshes:[bark,leaf], model, records:[{x,z,yaw,scale}], free:[] }
     this.trees = [] // logical records: {id, spec, stage, x, z, yaw, scale, plantedDay, slotIdx}
     this._m4 = new T.Matrix4()
@@ -161,9 +164,10 @@ export class Grove {
     this._nextId = 1
   }
   _slotFor(spec, stage) {
-    const key = spec.id + '|' + stage
+    const bareBloom = this.seasonal && spec.id === 'cherry' && (stage === 0 || !this.bloom)
+    const key = spec.id + '|' + stage + (bareBloom ? '|leaves' : '')
     if (this.slots.has(key)) return this.slots.get(key)
-    const model = buildModel(spec, stage)
+    const model = buildModel(spec, stage, 7, bareBloom)
     const meshes = []
     for (const src of model.tree.children) {
       if (!src.isMesh) continue
@@ -205,13 +209,14 @@ export class Grove {
       scale: 0.9 + Math.random() * 0.2,
       plantedDay: day, slotIdx: -1,
     }
+    rec.slot = slot
     slot.records.push(rec)
     this.trees.push(rec)
     this._flush(slot)
     return rec
   }
   _moveToSlot(rec, spec, stage) {
-    const from = this.slots.get(rec.spec.id + '|' + rec.stage)
+    const from = rec.slot
     if (from) {
       from.records.splice(rec.slotIdx, 1)
       this._flush(from)
@@ -219,6 +224,7 @@ export class Grove {
     rec.spec = spec
     rec.stage = stage
     const slot = this._slotFor(spec, stage)
+    rec.slot = slot
     slot.records.push(rec)
     this._flush(slot)
   }
@@ -232,6 +238,10 @@ export class Grove {
   }
   // season: k 0=spring 1=summer 2=autumn 3=winter, f = blend within season 0..1
   applySeason(k, f) {
+    if (this.seasonal && isCherryBloomSeason(k) !== this.bloom) {
+      this.bloom = isCherryBloomSeason(k)
+      for (const rec of this.trees) if (rec.spec.id === 'cherry' && rec.stage >= 1) this._moveToSlot(rec, rec.spec, rec.stage)
+    }
     applySeasonTo(
       [...this.slots.values()].map(({ model }) => ({
         leafMat: model.leafMat,

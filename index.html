@@ -155,6 +155,9 @@ body {
 .rowline { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 
 /* ---------- toast ---------- */
+#observe-butterfly { position:fixed; z-index:22; top:0; left:0; min-height:44px; padding:0 12px; cursor:pointer; font:700 12px "Noto Sans KR"; color:#284b36; background:#fbf4e2; border:1px solid #876746; border-radius:5px; box-shadow:0 2px 5px #322b2350; touch-action:manipulation }
+#observe-butterfly[hidden], #sheet-wrap.open ~ #observe-butterfly { display:none }
+.wildlife-log { border-left:2px solid #667f51; padding-left:10px }
 #bubbles { position: fixed; inset: 0; pointer-events: none; z-index: 30 }
 .bubble { position: absolute; top: 0; left: 0; font: 700 20px/1 "Noto Sans KR"; text-shadow: 0 1px 3px rgba(255,255,255,.8); opacity: 0; transition: opacity .3s; will-change: transform }
 #toasts {
@@ -228,6 +231,7 @@ body {
   <div class="body" id="sheet-body"></div>
 </div></div>
 
+<button id="observe-butterfly" type="button" hidden>나비 관찰</button>
 <div id="bubbles"></div>
 <div id="toasts"></div>
 

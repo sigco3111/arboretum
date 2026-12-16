@@ -1,3 +1,5 @@
+import { PILOT_ZONE, BUTTERFLY, butterflyHabitat } from './ecology-rules.js'
+import { createEcologyView } from './ecology-view.js'
 import { weatherAt, weatherAttendance } from './weather.js'
 import { buildWeatherView } from './weather-view.js'
 // 수목원 v0.1 — bootstrap, camera, loop.
@@ -7,7 +9,7 @@ import { buildWorld, zoneAt, ZONES, NURSERY, PATHS, ENTRANCE, tintGround, PLOT }
 import { groundHeight } from './world-forest.js'
 import {
   state, spec, seasonOf, seasonBlend, tick, autoTick, visitorCapacity, visitorVisit, zoneAppeal,
-  save, load, applySave, DAY_SECONDS, takeSeedling, plantSeed, checkCompRewards,
+  save, load, applySave, DAY_SECONDS, takeSeedling, plantSeed, checkCompRewards, recordWildlife,
 } from './sim.js'
 import { VisitorSystem } from './visitors.js'
 import { loadScaled } from './assets.js'
@@ -130,7 +132,7 @@ function updateCamera(dt) {
 }
 
 // ---------- module state filled by boot ----------
-let world, grove, nurseryGrove, visitors
+let world, grove, nurseryGrove, visitors, ecology
 
 function refreshNursery() {
   const want = new Map(state.nursery.map((n) => [n.slot, n]))
@@ -241,7 +243,7 @@ function plantFromNursery(n, zn, x, z) {
   const rec = grove.add(n.spec, 0, x, z, state.day)
   rec.zoneId = zn.id
   rec.y = groundHeight(x, z)
-  grove._flush(grove.slots.get(rec.spec.id + '|' + rec.stage))
+  grove._flush(rec.slot)
   state.stats.planted++
   UI.toast(`${zn.ko}에 ${n.spec.ko}를 심었습니다`)
   UI.rerenderIfOpen()
@@ -288,7 +290,7 @@ async function boot() {
   loadMsg.textContent = '숲을 만드는 중…'
   await nextFrame()
   world = buildWorld(scene, renderer)
-  grove = new Grove(scene)
+  grove = new Grove(scene, true)
   nurseryGrove = new Grove(scene)
   visitors = new VisitorSystem(scene, PATHS.trail, ENTRANCE, BENCHES)
   if (TEST) window.__vis = visitors
@@ -314,14 +316,14 @@ async function boot() {
   for (const s of SPECIES) UI.thumbs.set(s.id, makeThumb(buildModel(s, 2)))
   loadFill.style.width = '100%'
 
-  const data = load()
+  const data = TEST ? null : load()
   if (data) {
     const { trees, nursery } = applySave(data)
     for (const t of trees) {
       const rec = grove.add(spec(t.spec), t.stage, t.x, t.z, t.plantedDay)
       rec.zoneId = t.zoneId
       rec.y = groundHeight(t.x, t.z)
-      grove._flush(grove.slots.get(rec.spec.id + '|' + rec.stage))
+      grove._flush(rec.slot)
     }
     for (const n of nursery) {
       const s = spec(n.spec)
@@ -347,7 +349,21 @@ async function boot() {
   })
 
   document.getElementById('loading').style.display = 'none'
-  if (TEST) testScenario()
+  const pilot = TEST && PARAMS.has('ecology')
+  if (TEST && !pilot) testScenario()
+  if (pilot) {
+    const z = ZONES.find(zn => zn.id === PILOT_ZONE)
+    const x = (z.rect.x0 + z.rect.x1) / 2, zz = (z.rect.z0 + z.rect.z1) / 2
+    const rec = grove.add(spec('cherry'), 2, x, zz, -35)
+    rec.zoneId = z.id; rec.y = groundHeight(x, zz); grove._flush(rec.slot)
+    cam.tx = cam.fx = x; cam.tz = cam.fz = zz; cam.dist = 17; cam.pitch = 0.37
+  }
+  ecology = createEcologyView(scene, camera, () => {
+    if (!recordWildlife(BUTTERFLY, PILOT_ZONE)) { UI.toast('이미 도감에 기록한 나비입니다'); return }
+    if (!TEST) save(grove)
+    UI.toast('나비를 생태 도감에 기록했습니다')
+    UI.openCompendium()
+  })
   if (CLOSE) {
     const [cx, cz] = CLOSE.split(',').map(Number)
     cam.tx = cam.fx = cx; cam.tz = cam.fz = cz
@@ -409,7 +425,7 @@ function testScenario() {
       const rec = grove.add(s, stage, x, zz, state.day - (stage === 2 ? 25 : 2))
       rec.zoneId = z.id
       rec.y = groundHeight(x, zz)
-      grove._flush(grove.slots.get(rec.spec.id + '|' + rec.stage))
+      grove._flush(rec.slot)
     }
   }
   plantSeed(0, 'cherry'); plantSeed(1, 'gum'); plantSeed(2, 'maple')
@@ -554,12 +570,13 @@ function loop() {
   }
 
   updateCamera(dt)
+  ecology.update(butterflyHabitat(grove.trees, k, weather.kind), sdt)
   weatherView(weather, dt, cam.fx, cam.fz, groundHeight(cam.fx, cam.fz))
   UI.updateHUD(grove, visitors.list.length, weather)
   renderer.render(scene, camera)
 
   saveTimer += dt
-  if (saveTimer > 15) { saveTimer = 0; save(grove) }
+  if (saveTimer > 15) { saveTimer = 0; if (!TEST) save(grove) }
 
   if (STATS) {
     const el = document.getElementById('err')
@@ -569,7 +586,7 @@ function loop() {
     el.textContent = `calls ${ri.calls} | tris ${ri.triangles} | trees ${grove.trees.length} | visitors ${visitors.list.length}`
   }
 }
-addEventListener('visibilitychange', () => { if (document.hidden) save(grove) })
+addEventListener('visibilitychange', () => { if (document.hidden && !TEST && grove) save(grove) })
 
 boot().catch((e) => {
   const el = document.getElementById('err')
@@ -577,4 +594,4 @@ boot().catch((e) => {
   el.textContent += 'boot: ' + (e.stack || e.message) + '\n'
 })
 
-window.__game = { state }
+if (TEST) window.__game = { state }

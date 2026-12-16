@@ -1,3 +1,4 @@
+import { BUTTERFLY, PILOT_ZONE } from './ecology-rules.js'
 import { weatherLabel } from './weather.js'
 // HUD, sheets (심기/도감/경영), toasts, planting banner.
 import { SPECIES, STAGES } from './trees.js'
@@ -57,6 +58,7 @@ function toggleSheet(kind) {
   renderSheet()
   $('sheet-wrap').classList.add('open')
 }
+export function openCompendium() { if (openKind !== 'comp') toggleSheet('comp'); else renderSheet() }
 export function rerenderIfOpen() { if (openKind) renderSheet() }
 
 function renderSheet() {
@@ -172,7 +174,12 @@ function renderComp(body) {
       <span style="font:500 12.5px 'Noto Sans KR'">${got ? '✓ ' : ''}${r.label}</span>
       <span style="font:500 12px 'Noto Sans KR';color:var(--ink-soft)">${won(r.money)}${r.rep ? ` · 평판 +${r.rep}` : ''}${r.title ? ` · 칭호 '${r.title}'` : ''}</span></div>`
   }).join('')
-  body.innerHTML = `<div class="mrow"><h3>수집 보상</h3>${rewardRows}</div><div class="comp-grid">` + SPECIES.map((s) => {
+  const seen = state.wildlife.find(item => item.id === BUTTERFLY)
+  const habitat = zone(PILOT_ZONE).ko
+  const wildlife = `<div class="mrow wildlife-log"><h3>생태 도감 <span class="val">${seen ? 1 : 0} / 1</span></h3>
+      <p>${seen ? `✓ 나비 · ${habitat}에서 관찰` : '미발견 · 나비'}</p>
+      <p>${seen ? '다음 서식지 힌트: 성목이 모인 조용한 숲은 새의 쉼터가 됩니다. 새 관찰은 이후 단계에서 추가합니다.' : `${habitat}에 어린나무 이상으로 자란 벚나무가 있으면 맑은 봄날 나비가 찾아옵니다. 화면에서 관찰 표식을 누르세요.`}</p></div>`
+  body.innerHTML = `${wildlife}<div class="mrow"><h3>수집 보상</h3>${rewardRows}</div><div class="comp-grid">` + SPECIES.map((s) => {
     const found = state.discovered.includes(s.id)
     const count = ctx.grove.trees.filter((t) => t.spec.id === s.id).length
     if (!found)

@@ -29,12 +29,19 @@ export const state = {
   totalEarned: 0,
   stats: { sold: 0, planted: 0, ordersDone: 0 },
   orders: [], // {id, specId, grade, qty, daysLeft, reward}
+  wildlife: [], // observations with species, zone and in-game day
   compRewards: [], // claimed 도감 milestone ids
   visitors: [],
   nextOrderId: 1,
 }
 
 export const spec = (id) => SPECIES.find((s) => s.id === id)
+
+export function recordWildlife(id, zoneId) {
+  if (state.wildlife.some(item => item.id === id)) return false
+  state.wildlife.push({ id, zoneId, day: Math.floor(state.day) })
+  return true
+}
 
 export function discover(id) {
   if (!state.discovered.includes(id)) state.discovered.push(id)
@@ -295,6 +302,7 @@ export function load() {
 export function applySave(data) {
   const { trees, nursery, ...rest } = data
   Object.assign(state, rest)
+  if (!Array.isArray(state.wildlife)) state.wildlife = []
   if (typeof state.auto !== 'object' || state.auto === null)
     state.auto = { on: Boolean(state.auto), water: true, plant: true, sell: true }
   else state.auto = { on: false, water: true, plant: true, sell: true, ...state.auto }
