@@ -1,5 +1,5 @@
 import { getHealth, nurseryIssue, stressNames, stressHints } from './forest-health.js'
-import { BUTTERFLY, CROW, RABBIT, EAGLE, PILOT_ZONE, wildlifeName, habitatStatus } from './ecology-rules.js'
+import { BUTTERFLY, CROW, RABBIT, EAGLE, SQUIRREL, PILOT_ZONE, wildlifeName, habitatStatus } from './ecology-rules.js'
 import { weatherLabel, weatherAt, recentRain } from './weather.js'
 // HUD, sheets (심기/도감/경영), toasts, planting banner.
 import { SPECIES, STAGES } from './trees.js'
@@ -175,8 +175,8 @@ function renderComp(body) {
       <span style="font:500 12.5px 'Noto Sans KR'">${got ? '✓ ' : ''}${r.label}</span>
       <span style="font:500 12px 'Noto Sans KR';color:var(--ink-soft)">${won(r.money)}${r.rep ? ` · 평판 +${r.rep}` : ''}${r.title ? ` · 칭호 '${r.title}'` : ''}</span></div>`
   }).join('')
-  const wildlife = `<div class="mrow wildlife-log"><h3>생태 도감 <span class="val">${state.wildlife.length} / 4</span></h3>
-      ${[BUTTERFLY, CROW, EAGLE, RABBIT].map(id => { const obs = state.wildlife.find(item => item.id === id); return `<p>${obs ? `✓ ${wildlifeName[id]} · ${zone(obs.zoneId).ko}에서 관찰` : `미발견 · ${wildlifeName[id]}`}</p>` }).join('')}
+  const wildlife = `<div class="mrow wildlife-log"><h3>생태 도감 <span class="val">${state.wildlife.length} / 5</span></h3>
+      ${[BUTTERFLY, CROW, EAGLE, RABBIT, SQUIRREL].map(id => { const obs = state.wildlife.find(item => item.id === id); return `<p>${obs ? `✓ ${wildlifeName[id]} · ${zone(obs.zoneId).ko}에서 관찰` : `미발견 · ${wildlifeName[id]}`}</p>` }).join('')}
       <p>${state.wildlife.some(x => x.id === BUTTERFLY) ? '다음 서식지 힌트: 서로 다른 성목 두 종을 키우고 경영에서 조용한 구역으로 지정하면, 맑은 날 까마귀가 찾아옵니다.' : `${zone(PILOT_ZONE).ko}에 어린나무 이상 벚나무가 있으면 맑은 봄날 나비가 찾아옵니다.`}</p></div>`
   body.innerHTML = `${wildlife}<div class="mrow"><h3>수집 보상</h3>${rewardRows}</div><div class="comp-grid">` + SPECIES.map((s) => {
     const found = state.discovered.includes(s.id)
@@ -189,7 +189,7 @@ function renderComp(body) {
       <div class="meta">${s.name}</div>
       <div class="meta">정원 ${count}그루</div>
     </div>`
-  }).join('') + `</div>`
+  }).join('') + `</div><p class="meta"><a href="./licenses/ecology-squirrel.txt" target="_blank" rel="noopener">에셋 출처: 다람쥐 · Simon Graff (CC BY 3.0)</a></p>`
 }
 
 // ---------- 경영 ----------
@@ -222,6 +222,7 @@ function renderMgmt(body) {
       <div class="rowline" style="margin-top:6px"><span style="font:500 12.5px 'Noto Sans KR'">꽉 차면 최고급 묘목 판매</span><button class="tgl ${state.auto.sell ? 'on' : ''}" id="m-auto-sell"><i></i></button></div></div>
 
     <div class="mrow" id="habitat-summary"><h3>서식지 관리</h3>
+      <p>다람쥐는 여름과 가을의 조용한 참나무·소나무 숲에서 찾아보세요.</p>
       <p>계절 관찰: 맑은 가을 4~9일에는 하늘을, 겨울에 눈이 쌓이면 산책로 주변 발자국을 살펴보세요.</p>
       <p>조용한 구역에는 손님이 새로 들르지 않고 산책로만 지나갑니다. 수목이 모이면 새가 찾아옵니다.</p>
       ${ZONES.filter(z => state.unlockedZones.includes(z.id)).map(z => {

@@ -1,0 +1,4 @@
+Lowpoly Squirrel by Simon Graff, via Poly Pizza.
+https://poly.pizza/m/dQdmcEiCXU3
+Creative Commons Attribution 3.0 Unported: https://creativecommons.org/licenses/by/3.0/
+The GLB is included unchanged. Position, scale and movement are set by the game at runtime.

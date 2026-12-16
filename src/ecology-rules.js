@@ -34,3 +34,10 @@ export function seasonalHabitat(trees, season, day, weather) {
     [EAGLE]: season === 2 && dayOfSeason >= 3 && dayOfSeason <= 8 && weather.kind === 'clear' ? matureTree : undefined,
   }
 }
+
+export const SQUIRREL = 'squirrel'
+wildlifeName[SQUIRREL] = '다람쥐'
+export function squirrelHabitat(trees, season, quietZones, weather) {
+  if ((season !== 1 && season !== 2) || weather !== 'clear') return undefined
+  return trees.find(t => quietZones[t.zoneId] && t.stage >= 1 && ['oak','pine'].includes(t.spec.id) && trees.some(o=>o!==t && o.zoneId===t.zoneId && o.stage>=1))
+}

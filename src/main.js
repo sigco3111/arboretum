@@ -1,6 +1,6 @@
 import { getHealth, nurseryIssue } from './forest-health.js'
 import { createSeasonParticles } from './season-particles.js'
-import { PILOT_ZONE, BUTTERFLY, CROW, wildlifeName, butterflyHabitat, crowHabitat, habitatStatus, seasonalHabitat } from './ecology-rules.js'
+import { PILOT_ZONE, BUTTERFLY, CROW, wildlifeName, butterflyHabitat, crowHabitat, habitatStatus, seasonalHabitat, SQUIRREL, squirrelHabitat } from './ecology-rules.js'
 import { createEcologyView, createHabitatView } from './ecology-view.js'
 import { weatherAt, weatherAttendance, recentRain } from './weather.js'
 import { buildWeatherView } from './weather-view.js'
@@ -370,7 +370,8 @@ async function boot() {
       refreshNursery()
     }
     if (PARAMS.has('eagle')) { cam.dist = 47; cam.pitch = .44; cam.tz = cam.fz = zz - 5 }
-    if (PARAMS.has('habitat')) {
+    if (PARAMS.has('habitat') || PARAMS.has('squirrel')) {
+      if (PARAMS.has('squirrel')) state.quietZones[z.id] = true;
       const tree = grove.add(spec('oak'), 2, x + 5, zz - 2, -35)
       tree.zoneId = z.id; tree.y = groundHeight(tree.x, tree.z); grove._flush(tree.slot)
     }
@@ -613,6 +614,7 @@ function loop() {
   seasonParticles(k, grove.trees, cam.fx, cam.fz, sdt)
   ecology.update({
     ...seasonalHabitat(grove.trees,k,state.day,weather),
+    [SQUIRREL]: squirrelHabitat(grove.trees,k,state.quietZones,weather.kind),
     [BUTTERFLY]: butterflyHabitat(grove.trees, k, weather.kind),
     [CROW]: crowHabitat(grove.trees, state.unlockedZones, state.quietZones, weather.kind, wetHabitat),
   }, sdt)

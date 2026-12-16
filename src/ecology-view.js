@@ -3,9 +3,9 @@ import { createTree } from '../vendor/treegen/src/index.js'
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js'
 import { loadScaledWithAnims } from './assets.js'
 import { groundHeight } from './world-forest.js'
-import { BUTTERFLY, CROW, RABBIT, EAGLE, wildlifeName } from './ecology-rules.js'
+import { BUTTERFLY, CROW, RABBIT, EAGLE, SQUIRREL, wildlifeName } from './ecology-rules.js'
 
-const models = { [BUTTERFLY]: ['Fly', 0.18], [CROW]: ['Peck', 0.52], [RABBIT]: ['eat', 0.58], [EAGLE]: ['Fly', 0.82] }
+const models = { [BUTTERFLY]: ['Fly', 0.18], [CROW]: ['Peck', 0.52], [RABBIT]: ['eat', 0.58], [EAGLE]: ['Fly', 0.82], [SQUIRREL]: ['', 0.48] }
 export function createEcologyView(scene, camera, onObserve) {
   const point = new T.Vector3(), critters = {}
   const tracks = new T.Group(); tracks.visible = false; scene.add(tracks)
@@ -26,6 +26,7 @@ export function createEcologyView(scene, camera, onObserve) {
   }
   return {
     update(habitats, dt) {
+      const marks = []
       for (const [id, inst] of Object.entries(critters)) {
         const { button } = inst, tree = inst.habitat = habitats[id]
         if (tree && !inst.prep) inst.prep = loadScaledWithAnims(`ecology-${id}`, inst.height).then(({obj, animations}) => {
@@ -64,6 +65,10 @@ export function createEcologyView(scene, camera, onObserve) {
         if (id === BUTTERFLY) {
           model.position.set(tree.x + Math.cos(t * 1.25)*2.3, tree.y+1.9+.45*Math.sin(t*2.1), tree.z + Math.sin(t * 1.25)*1.6)
           model.rotation.y = Math.atan2(-Math.sin(t*1.25)*2.3, Math.cos(t*1.25)*1.6)
+        } else if (id === SQUIRREL) {
+          const x=tree.x-2.5+Math.sin(t*.85)*1.7,z=tree.z+1.5+Math.cos(t*.85)*.75
+          model.position.set(x,groundHeight(x,z)+Math.max(0,Math.sin(t*11))*.11,z)
+          model.rotation.y=Math.atan2(Math.cos(t*.85)*1.7,-Math.sin(t*.85)*.75)
         } else if (id === RABBIT) {
           const x=tree.x+2.2, z=tree.z+1.1
           model.position.set(x,groundHeight(x,z),z); model.rotation.y=.45
@@ -79,7 +84,11 @@ export function createEcologyView(scene, camera, onObserve) {
         if (camera.position.distanceTo(model.position) > 60) continue
         point.copy(model.position); point.y += id === CROW || id === RABBIT ? .83 : .36; point.project(camera)
         if (Math.abs(point.x) > .88 || Math.abs(point.y) > .72 || point.z <= -1 || point.z >= 1) continue
-        const px = Math.round((point.x + 1) * innerWidth / 2), py = Math.round((1 - point.y) * innerHeight / 2)
+        const px = Math.round((point.x + 1) * innerWidth / 2)
+        let py = Math.round((1 - point.y) * innerHeight / 2)
+        while (marks.some(([sx,sy])=>Math.abs(px-sx)<110 && Math.abs(py-sy)<48)) py-=50
+        if (py<85) continue
+        marks.push([px,py])
         button.style.transform = `translate(${px}px,${py}px) translate(-50%,-100%)`
         button.hidden = false
       }
