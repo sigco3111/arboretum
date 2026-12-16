@@ -101,6 +101,34 @@ export function applySeasonTo(entries, k, f) {
   }
 }
 
+// far background impostors bake their atlas once, so they cannot follow
+// applySeasonTo; tint them through the impostor shader's seasonTint instead.
+const WINTER_FAR = new T.Color('#8d7f6c')
+export function applyImpostorSeason(forest, byId, k, f) {
+  if (!forest) return
+  for (const batch of forest.batches ?? []) {
+    const far = batch.far
+    if (!far) continue
+    const u = far.material.uniforms.seasonTint
+    const bare = far.material.uniforms.seasonBare
+    const e = byId.get(batch.model)
+    if (!u || !e) continue
+    const c = u.value
+    if (bare) bare.value = 1
+    if (e.evergreen) {
+      const d = k === 3 ? 0.82 : 1
+      c.setRGB(d, d, d)
+    } else if (k === 0) c.setRGB(1, 1, 1).lerp(new T.Color('#cfe8ac'), f * 0.3)
+    else if (k === 1) c.setRGB(1, 1, 1)
+    else if (k === 2) c.setRGB(1, 1, 1).lerp(new T.Color(e.autumn).multiplyScalar(1.45), 0.3 + f * 0.7)
+    else {
+      c.setRGB(1, 1, 1).lerp(WINTER_FAR, Math.min(1, 0.5 + f))
+      // bare winter silhouette: erode soft canopy coverage, dense trunk survives
+      if (bare) bare.value = 1 + (0.25 + f) * 1.1
+    }
+  }
+}
+
 const EVERGREEN_FORMS2 = EVERGREEN_FORMS // alias for clarity
 // build season entries from engine tree models (background forest)
 export function seasonEntries(models) {

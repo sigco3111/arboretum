@@ -143,6 +143,8 @@ uniform mat4 directionalShadowMatrix[NUM_DIR_LIGHT_SHADOWS];
 #endif
 uniform sampler2D pigment,details;
 uniform float yaw,pitch,parallaxScale,cutoff,softness,brightness,saturation,backlight,specularScale,roughnessBias,fade;
+uniform vec3 seasonTint;
+uniform float seasonBare;
 uniform int diagnostic;
 uniform bool graphUnlit;
 uniform mat4 projectionMatrix;
@@ -306,7 +308,7 @@ void main(){
  }
  #endif
  #endif
- float threshold=cutoff;
+ float threshold=cutoff*seasonBare;
  #ifdef DITHER_VIEW
  vec2 pixel=floor(gl_FragCoord.xy);
  float rank=4.*bayer2(pixel)+bayer2(floor(pixel*.5));
@@ -374,7 +376,7 @@ void main(){
  #ifdef DEPTH_ONLY
  gl_FragColor=vec4(vec3(gl_FragDepth),1.);
  #else
- vec3 base=tint*colorSum/coverage;
+ vec3 base=tint*seasonTint*colorSum/coverage;
  float grey=dot(base,vec3(.2126,.7152,.0722));
  base=max(vec3(0.),mix(vec3(grey),base,saturation))*brightness;
  if(diagnostic!=0){

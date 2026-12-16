@@ -288,6 +288,7 @@ export function buildWorld(scene, renderer) {
   return {
     group, zoneMeshes, beds, forest, grass, site: plan.site, radius: r,
     bgModels: models.filter(Boolean),
+    bgModelIds: modelIds,
     updateGrass: (camera, t, wind) => grass.update(camera, t, wind),
     groundHeight: WF.groundHeight,
   }

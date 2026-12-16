@@ -1,6 +1,6 @@
 // 수목원 v0.1 — bootstrap, camera, loop.
 import * as T from 'three'
-import { SPECIES, Grove, buildModel, STAGE_DAYS, applySeasonTo, seasonEntries } from './trees.js'
+import { SPECIES, Grove, buildModel, STAGE_DAYS, applySeasonTo, seasonEntries, applyImpostorSeason } from './trees.js'
 import { buildWorld, zoneAt, ZONES, NURSERY, PATHS, ENTRANCE, tintGround, PLOT } from './world.js'
 import { groundHeight } from './world-forest.js'
 import {
@@ -261,6 +261,7 @@ async function boot() {
   nurseryGrove = new Grove(scene)
   visitors = new VisitorSystem(scene, PATHS.trail, ENTRANCE)
   world.bgSeason = seasonEntries(world.bgModels)
+  world.bgSeasonById = new Map(world.bgModelIds.map((id, i) => [id, world.bgSeason[i]]))
   for (const z of ZONES) addBenches(z.id)
   cam.tx = cam.fx = ENTRANCE.x
   cam.tz = cam.fz = ENTRANCE.z - world.radius * 0.25
@@ -447,6 +448,7 @@ function loop() {
   grove.applySeason(k, f)
   nurseryGrove.applySeason(k, f)
   if (world.bgSeason) applySeasonTo(world.bgSeason, k, f)
+  if (world.bgSeasonById) applyImpostorSeason(world.forest, world.bgSeasonById, k, f)
   const ground = world.group.getObjectByName('Ground')
   if (ground) ground.material.color = tintGround(k, f)
 

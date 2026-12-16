@@ -260,6 +260,8 @@ export function createImpostor(
       ...T.UniformsUtils.clone(T.UniformsLib.lights),
       ...T.UniformsUtils.clone(T.UniformsLib.fog),
       graphUnlit: { value: !!atlas.unlit },
+      seasonTint: { value: new T.Color(1, 1, 1) },
+      seasonBare: { value: 1 },
       pigment: { value: target.textures[0] },
       details: { value: target.textures[1] },
       center: { value: center },
