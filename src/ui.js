@@ -110,7 +110,7 @@ export function refreshDashboard(now = performance.now()) {
   if (key===metricsKey) return
   metricsKey=key
   const fmt=(n)=>n>0?`+${n}`:`${n}`
-  $('park-stats').innerHTML=`<div class="park-kpi"><span>오늘 입장</span><strong>${today.arrivals.toLocaleString('ko-KR')}<small>명</small></strong><em>${previous ? `어제 최종 대비 ${fmt(today.arrivals-previous.arrivals)}명` : '첫날의 기록'}</em></div>
+  $('park-stats').innerHTML=`<div class="park-kpi"><span>오늘 입장</span><strong>${today.arrivals.toLocaleString('ko-KR')}<small>명</small></strong><em>${previous ? `어제 최종 대비 ${fmt(today.arrivals-previous.arrivals)}명` : '오늘부터 기록'}</em></div>
       <div class="park-kpi"><span>오늘 입장료 정산</span><strong>${today.gate.toLocaleString('ko-KR')}<small>원</small></strong><em>매점·기부 제외</em></div>
       <div class="park-kpi"><span>동시 방문 수요</span><strong>${cap}<small>명</small></strong><em>날씨·평판 반영</em></div>`
   $('park-charts').innerHTML=chart(week,'arrivals','입장객')+chart(week,'gate','입장료')

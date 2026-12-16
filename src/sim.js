@@ -29,6 +29,7 @@ export const state = {
   auto: { on: false, water: true, plant: true, sell: true },
   totalVisitors: 0,
   attendance: [], // recent game days: arrivals, gate revenue and visits by area
+  attendanceStart: 0,
   totalEarned: 0,
   stats: { sold: 0, planted: 0, ordersDone: 0 },
   orders: [], // {id, specId, grade, qty, daysLeft, reward}
@@ -191,8 +192,9 @@ export function noteAttendance(key, value) {
 }
 export function attendanceWeek() {
   const current=Math.floor(state.day)
-  return Array.from({length:Math.min(7,current+1)},(_,i)=>{
-    const day=Math.max(0,current-6)+i
+  const first = Math.max(current-6, Math.min(current,state.attendanceStart))
+  return Array.from({length:current-first+1},(_,i)=>{
+    const day=first+i
     return state.attendance.find(r=>r.day===day) || {day, arrivals:0, gate:0, zones:{}}
   })
 }
@@ -330,6 +332,7 @@ export function applySave(data) {
   const { trees, nursery, ...rest } = data
   Object.assign(state, rest)
   state.attendance = Array.isArray(rest.attendance) ? rest.attendance : []
+  state.attendanceStart = Number.isInteger(rest.attendanceStart) ? rest.attendanceStart : state.attendance[0]?.day ?? Math.floor(state.day)
   if (!Array.isArray(state.wildlife)) state.wildlife = []
   if (!state.forestHealth || typeof state.forestHealth !== 'object') state.forestHealth = {}
   if (!state.quietZones || typeof state.quietZones !== 'object') state.quietZones = {}
