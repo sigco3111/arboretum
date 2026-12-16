@@ -1,0 +1,226 @@
+// Game state, time, seasons, nursery, economy, visitors, automation, save.
+import { SPECIES, STAGE_DAYS } from './trees.js'
+import { ZONES } from './world.js'
+
+export const DAY_SECONDS = 60 // 1 game day at x1
+export const SEASON_DAYS = 10
+export const SEASONS = ['봄', '여름', '가을', '겨울']
+
+export const GRADES = ['일반', '우수', '최고급']
+export const GRADE_MULT = [1, 1.8, 3.2]
+
+export const state = {
+  money: 5000,
+  day: 0, // fractional game days
+  speed: 1,
+  reputation: 0,
+  unlockedZones: ['A'],
+  unlockedSpecies: ['oak', 'birch', 'pine'],
+  discovered: [], // species ever grown to 묘목
+  nursery: [], // {slot, spec, grade, growth (0..2 fractional), moist 0..1}
+  buildings: { shop: false, cafe: false },
+  donationBoxes: { A: false, B: false, C: false },
+  admission: 1000,
+  premiumTicket: 2000, // zone C extra
+  auto: false,
+  totalVisitors: 0,
+  totalEarned: 0,
+  stats: { sold: 0, planted: 0, ordersDone: 0 },
+  orders: [], // {id, specId, grade, qty, daysLeft, reward}
+  visitors: [],
+  nextOrderId: 1,
+}
+
+export const spec = (id) => SPECIES.find((s) => s.id === id)
+
+export function discover(id) {
+  if (!state.discovered.includes(id)) state.discovered.push(id)
+}
+export const zone = (id) => ZONES.find((z) => z.id === id)
+
+export const seasonOf = (day) => Math.floor(day / SEASON_DAYS) % 4
+export const seasonBlend = (day) => (day % SEASON_DAYS) / SEASON_DAYS
+export const yearOf = (day) => Math.floor(day / (SEASON_DAYS * 4)) + 1
+export const dayOfSeason = (day) => Math.floor(day % SEASON_DAYS) + 1
+
+// ---------- nursery ----------
+export function plantSeed(slotIdx, specId) {
+  const s = spec(specId)
+  const seedCost = Math.round(s.cost * 0.35)
+  if (state.money < seedCost) return null
+  if (state.nursery.some((n) => n.slot === slotIdx)) return null
+  state.money -= seedCost
+  const n = { slot: slotIdx, spec: s, grade: 0, growth: 0, moist: 0.8 }
+  state.nursery.push(n)
+  discover(specId)
+  return n
+}
+
+export function sellSeedling(n, viaOrder = false) {
+  const price = Math.round(n.spec.cost * 0.5 * GRADE_MULT[n.grade] * (viaOrder ? 1.25 : 1))
+  state.money += price
+  state.totalEarned += price
+  state.stats.sold++
+  state.nursery.splice(state.nursery.indexOf(n), 1)
+  return price
+}
+
+export function takeSeedling(n) {
+  // remove from nursery without pay (transplant to arboretum)
+  state.nursery.splice(state.nursery.indexOf(n), 1)
+}
+
+// grade rises at growth milestones if moisture was kept up
+function tickNursery(dtDays, events) {
+  for (const n of [...state.nursery]) {
+    n.moist = Math.max(0, n.moist - dtDays * 0.55)
+    const wasStage = Math.floor(n.growth)
+    const stress = n.moist < 0.25
+    n.growth = Math.min(2, n.growth + dtDays / 5 * (stress ? 0.4 : 1))
+    const nowStage = Math.floor(n.growth)
+    if (nowStage > wasStage && n.grade < 2 && !stress) {
+      n.grade++
+      events.push({ type: 'grade', n })
+    }
+  }
+}
+
+// ---------- orders ----------
+export function newOrder(day) {
+  const pool = SPECIES.filter((s) => state.unlockedSpecies.includes(s.id))
+  const s = pool[Math.floor(Math.random() * pool.length)]
+  const grade = Math.min(2, Math.floor(day / 30) + (Math.random() < 0.35 ? 1 : 0))
+  const qty = 1 + Math.floor(Math.random() * 2)
+  const reward = Math.round(s.cost * 0.5 * GRADE_MULT[grade] * 1.25 * qty * 1.4)
+  return { id: state.nextOrderId++, specId: s.id, grade, qty, daysLeft: 6, reward }
+}
+
+function tickOrders(dtDays) {
+  for (const o of [...state.orders]) {
+    o.daysLeft -= dtDays
+    if (o.daysLeft <= 0) state.orders.splice(state.orders.indexOf(o), 1)
+  }
+}
+
+export function fulfillOrder(o) {
+  const matches = state.nursery.filter((n) => n.spec.id === o.specId && n.grade >= o.grade)
+  if (matches.length < o.qty) return 0
+  for (let i = 0; i < o.qty; i++) sellSeedling(matches[i], true)
+  state.money += o.reward
+  state.totalEarned += o.reward
+  state.stats.ordersDone++
+  state.reputation = Math.min(100, state.reputation + 2)
+  state.orders.splice(state.orders.indexOf(o), 1)
+  return o.reward
+}
+
+// ---------- visitors ----------
+// appeal per zone: sum of tree appeal weighted by maturity
+export function zoneAppeal(zoneId, trees) {
+  let a = 0
+  for (const t of trees) if (t.zoneId === zoneId) a += t.spec.appeal * (t.stage + 1)
+  return a
+}
+
+export function visitorCapacity(trees) {
+  const div = new Set(trees.map((t) => t.spec.id)).size
+  let cap = 4 + div * 1.5 + state.reputation * 0.25
+  cap *= Math.max(0.25, 1 - (state.admission - 800) / 4000)
+  if (state.buildings.shop) cap *= 1.15
+  if (state.buildings.cafe) cap *= 1.2
+  return Math.floor(cap)
+}
+
+function tickVisitors(dtDays, trees, events) {
+  // visitor spawn/despawn handled by caller with real-time dt; here economy per visitor-day is approximated per spawn in visitors.js
+}
+
+// per-visitor spend when they finish their visit
+export function visitorSpend(trees, visitedZoneIds) {
+  let spend = state.admission
+  const appeal = visitedZoneIds.reduce((s, id) => s + zoneAppeal(id, trees), 0)
+  for (const id of visitedZoneIds) {
+    if (zone(id).premium) spend += state.premiumTicket
+    if (state.donationBoxes[id])
+      spend += Math.round(Math.min(1200, 120 + appeal * 8) * (0.6 + Math.random() * 0.8))
+  }
+  if (state.buildings.shop && Math.random() < 0.5) spend += 700
+  if (state.buildings.cafe && Math.random() < 0.65) spend += 1200
+  return spend
+}
+
+// ---------- main tick (dtDays fractional game days) ----------
+export function tick(dtDays, trees) {
+  const events = []
+  state.day += dtDays
+  tickNursery(dtDays, events)
+  tickOrders(dtDays)
+  // order board refills slowly
+  if (state.orders.length < 2 && Math.random() < dtDays * 0.25) state.orders.push(newOrder(state.day))
+  // reputation drift toward diversity-based baseline
+  const div = new Set(trees.map((t) => t.spec.id)).size
+  const baseline = Math.min(60, div * 5 + Math.floor(trees.filter((t) => t.stage === 2).length / 3))
+  state.reputation += (baseline - state.reputation) * Math.min(1, dtDays * 0.05)
+  // growth stages for planted trees are handled by grove caller (needs recs)
+  return events
+}
+
+// ---------- automation (위임) ----------
+export function autoTick(groveApi, nurseryBeds) {
+  if (!state.auto) return []
+  const did = []
+  // water dry seedlings
+  for (const n of state.nursery) if (n.moist < 0.3) n.moist = 1
+  // plant seeds in free beds when flush
+  if (state.money > 4000) {
+    for (let i = 0; i < nurseryBeds.length; i++) {
+      if (state.nursery.some((n) => n.slot === i)) continue
+      const undisc = SPECIES.filter((s) => state.unlockedSpecies.includes(s.id))
+      const pick = undisc[Math.floor(Math.random() * undisc.length)]
+      if (plantSeed(i, pick.id)) {
+        did.push(`묘목장에 ${pick.ko} 씨앗을 심었습니다`)
+        break
+      }
+    }
+  }
+  // sell 최고급 overflow when beds full and no matching order
+  const full = state.nursery.length >= nurseryBeds.length
+  if (full) {
+    const sellable = state.nursery.find(
+      (n) => n.grade === 2 && !state.orders.some((o) => o.specId === n.spec.id && o.grade <= n.grade),
+    )
+    if (sellable) {
+      const p = sellSeedling(sellable)
+      did.push(`${sellable.spec.ko} 최고급 묘목 판매 +${p.toLocaleString()}원`)
+    }
+  }
+  return did
+}
+
+// ---------- save ----------
+const KEY = 'arboretum-save-v1'
+export function save(grove) {
+  const data = {
+    ...state,
+    trees: grove.trees.map((t) => ({
+      spec: t.spec.id, stage: t.stage, x: t.x, z: t.z, zoneId: t.zoneId, plantedDay: t.plantedDay,
+    })),
+    nursery: state.nursery.map((n) => ({ slot: n.slot, spec: n.spec.id, grade: n.grade, growth: n.growth, moist: n.moist })),
+  }
+  delete data.visitors
+  localStorage.setItem(KEY, JSON.stringify(data))
+}
+export function load() {
+  try {
+    const raw = localStorage.getItem(KEY)
+    if (!raw) return null
+    return JSON.parse(raw)
+  } catch {
+    return null
+  }
+}
+export function applySave(data) {
+  const { trees, nursery, ...rest } = data
+  Object.assign(state, rest)
+  return { trees: trees || [], nursery: nursery || [] }
+}

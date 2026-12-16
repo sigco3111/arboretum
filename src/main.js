@@ -1,0 +1,474 @@
+// 수목원 v0.1 — bootstrap, camera, loop.
+import * as T from 'three'
+import { SPECIES, Grove, buildModel, STAGE_DAYS, applySeasonTo, seasonEntries } from './trees.js'
+import { buildWorld, zoneAt, ZONES, NURSERY, PATHS, ENTRANCE, tintGround, PLOT } from './world.js'
+import { groundHeight } from './world-forest.js'
+import {
+  state, spec, seasonOf, seasonBlend, tick, autoTick, visitorCapacity, visitorSpend,
+  save, load, applySave, DAY_SECONDS, takeSeedling, plantSeed,
+} from './sim.js'
+import { VisitorSystem } from './visitors.js'
+import { loadScaled } from './assets.js'
+import * as UI from './ui.js'
+
+const PARAMS = new URLSearchParams(location.search)
+const TEST = PARAMS.has('test')
+const CLOSE = PARAMS.get('close')
+const DAY_OVERRIDE = PARAMS.get('day')
+const SHEET = PARAMS.get('sheet')
+const STATS = PARAMS.has('stats')
+
+// ---------- renderer ----------
+const renderer = new T.WebGLRenderer({ antialias: true })
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
+renderer.setSize(innerWidth, innerHeight)
+renderer.shadowMap.enabled = true
+renderer.shadowMap.type = T.PCFShadowMap
+document.getElementById('scene').appendChild(renderer.domElement)
+const scene = new T.Scene()
+const camera = new T.PerspectiveCamera(55, innerWidth / innerHeight, 0.5, 2000)
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight
+  camera.updateProjectionMatrix()
+  renderer.setSize(innerWidth, innerHeight)
+})
+
+// ---------- camera controls ----------
+const cam = { tx: 0, tz: 60, fx: 0, fz: 60, yaw: 0.0, pitch: 0.5, dist: 70 }
+function updateCamera(dt) {
+  const k = Math.min(1, dt * 6)
+  cam.fx += (cam.tx - cam.fx) * k
+  cam.fz += (cam.tz - cam.fz) * k
+  const y = Math.sin(cam.pitch) * cam.dist + groundHeight(cam.fx, cam.fz)
+  const r = Math.cos(cam.pitch) * cam.dist
+  camera.position.set(cam.fx + Math.sin(cam.yaw) * r, y, cam.fz + Math.cos(cam.yaw) * r)
+  camera.lookAt(cam.fx, groundHeight(cam.fx, cam.fz), cam.fz)
+}
+{
+  const el = renderer.domElement
+  const pointers = new Map()
+  let downAt = 0, moved = 0, pinch0 = 0, dist0 = 0
+  el.addEventListener('pointerdown', (e) => {
+    pointers.set(e.pointerId, [e.clientX, e.clientY])
+    downAt = performance.now(); moved = 0
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()]
+      pinch0 = Math.hypot(a[0] - b[0], a[1] - b[1]); dist0 = cam.dist
+    }
+  })
+  el.addEventListener('pointermove', (e) => {
+    if (!pointers.has(e.pointerId)) return
+    const prev = pointers.get(e.pointerId)
+    pointers.set(e.pointerId, [e.clientX, e.clientY])
+    if (pointers.size === 1) {
+      const dx = e.clientX - prev[0], dy = e.clientY - prev[1]
+      moved += Math.abs(dx) + Math.abs(dy)
+      cam.yaw -= dx * 0.006
+      cam.pitch = Math.max(0.25, Math.min(1.25, cam.pitch + dy * 0.004))
+    } else if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()]
+      const d = Math.hypot(a[0] - b[0], a[1] - b[1])
+      cam.dist = Math.max(18, Math.min(340, dist0 * (pinch0 / Math.max(1, d))))
+    }
+  })
+  const ray = new T.Raycaster()
+  el.addEventListener('pointerup', (e) => {
+    pointers.delete(e.pointerId)
+    if (pointers.size || performance.now() - downAt > 350 || moved > 14) return
+    const nx = (e.clientX / innerWidth) * 2 - 1
+    const ny = -(e.clientY / innerHeight) * 2 + 1
+    ray.setFromCamera({ x: nx, y: ny }, camera)
+    const ground = world.group.getObjectByName('Ground')
+    const hits = ground ? ray.intersectObject(ground) : []
+    const pt = hits.length
+      ? hits[0].point
+      : ray.ray.intersectPlane(new T.Plane(new T.Vector3(0, 1, 0), 0), new T.Vector3())
+    if (!pt) return
+    if (UI.getPlantTarget()) { UI.tryPlantAt(pt.x, pt.z); return }
+    const lim = world.radius * 1.2
+    cam.tx = Math.max(-lim, Math.min(lim, pt.x))
+    cam.tz = Math.max(-lim, Math.min(lim, pt.z))
+  })
+  el.addEventListener('wheel', (e) => {
+    cam.dist = Math.max(18, Math.min(340, cam.dist + e.deltaY * 0.12))
+  }, { passive: true })
+}
+
+// ---------- module state filled by boot ----------
+let world, grove, nurseryGrove, visitors
+
+function refreshNursery() {
+  const want = new Map(state.nursery.map((n) => [n.slot, n]))
+  for (const rec of [...nurseryGrove.trees]) {
+    if (!want.has(rec.nurserySlot)) {
+      const slot = nurseryGrove.slots.get(rec.spec.id + '|' + rec.stage)
+      slot.records.splice(rec.slotIdx, 1)
+      nurseryGrove._flush(slot)
+      nurseryGrove.trees.splice(nurseryGrove.trees.indexOf(rec), 1)
+    }
+  }
+  for (const [slotIdx, n] of want) {
+    let rec = nurseryGrove.trees.find((t) => t.nurserySlot === slotIdx)
+    const bed = world.beds[slotIdx]
+    const stage = Math.min(1, Math.floor(n.growth))
+    const model = nurseryGrove.slots.get(n.spec.id + '|' + stage)?.model ?? null
+    if (!rec) {
+      rec = nurseryGrove.add(n.spec, stage, bed.x, bed.z, state.day)
+      rec.nurserySlot = slotIdx
+      rec.y = bed.y
+      rec.scale = 1
+    } else if (rec.stage !== stage) nurseryGrove.setStage(rec, stage)
+    // visual height target: 0.5m seedling growing to ~3.2m at 완성
+    const slot2 = nurseryGrove.slots.get(rec.spec.id + '|' + rec.stage)
+    const modelH = slot2?.model.height || 2
+    const target = Math.min(3.4, 0.5 + n.growth * 1.4) / modelH
+    rec.scale += (target - rec.scale) * 0.2
+    nurseryGrove._writeMatrix(slot2, rec.slotIdx, rec)
+    slot2.meshes.forEach((m) => (m.instanceMatrix.needsUpdate = true))
+  }
+}
+
+function tickGrowth() {
+  for (const rec of grove.trees) {
+    const age = state.day - rec.plantedDay
+    const stage = age < STAGE_DAYS[0] ? 0 : age < STAGE_DAYS[0] + STAGE_DAYS[1] ? 1 : 2
+    if (stage !== rec.stage) {
+      grove.setStage(rec, stage)
+      if (stage === 2) UI.toast(`${rec.spec.ko}가 성목이 되었습니다`)
+      UI.rerenderIfOpen()
+    }
+  }
+}
+
+function addBuilding(kind) {
+  // Kenney Fantasy Town Kit market stalls (CC0, asset library)
+  const side = kind === 'shop' ? -1 : 1
+  const x = ENTRANCE.x + side * 10
+  const z = ENTRANCE.z - 12
+  loadScaled(kind === 'shop' ? 'stallRed' : 'stallGreen', 3.2).then((g) => {
+    g.position.set(x, groundHeight(x, z), z)
+    g.rotation.y = Math.PI // face the trail
+    scene.add(g)
+  })
+}
+function addDonationBox(zoneId) {
+  const z = ZONES.find((x) => x.id === zoneId)
+  const cx = (z.rect.x0 + z.rect.x1) / 2, cz = (z.rect.z0 + z.rect.z1) / 2
+  loadScaled('sign', 1.6).then((g) => {
+    g.position.set(cx, groundHeight(cx, cz), cz)
+    g.rotation.y = Math.random() * 0.6 - 0.3
+    scene.add(g)
+  })
+}
+
+// benches along the zone clearing edges (Kenney stall bench)
+function addBenches(zoneId) {
+  const z = ZONES.find((x) => x.id === zoneId)
+  const { x0, z0, x1, z1 } = z.rect
+  for (const [fx, fz] of [[0.25, 0.12], [0.75, 0.88]]) {
+    const x = x0 + (x1 - x0) * fx, zz = z0 + (z1 - z0) * fz
+    loadScaled('bench.gltf', 0.95).then((g) => {
+      g.position.set(x, groundHeight(x, zz), zz)
+      g.rotation.y = Math.random() * Math.PI
+      scene.add(g)
+    })
+  }
+}
+
+
+function plantFromNursery(n, zn, x, z) {
+  takeSeedling(n)
+  const rec = grove.add(n.spec, 0, x, z, state.day)
+  rec.zoneId = zn.id
+  rec.y = groundHeight(x, z)
+  grove._flush(grove.slots.get(rec.spec.id + '|' + rec.stage))
+  state.stats.planted++
+  UI.toast(`${zn.ko}에 ${n.spec.ko}를 심었습니다`)
+  UI.rerenderIfOpen()
+  refreshNursery()
+}
+
+// ---------- thumbnails ----------
+function makeThumb(entry) {
+  const rt = new T.WebGLRenderTarget(128, 128)
+  const sc = new T.Scene()
+  sc.background = new T.Color('#f7f3ea')
+  sc.add(new T.HemisphereLight(0xffffff, 0x889977, 1.5))
+  const d = new T.DirectionalLight(0xffffff, 1.6)
+  d.position.set(3, 5, 4)
+  sc.add(d)
+  sc.add(entry.tree)
+  const h = entry.height
+  const c = new T.PerspectiveCamera(35, 1, 0.1, 500)
+  c.position.set(h * 1.15, h * 0.72, h * 1.15)
+  c.lookAt(0, h * 0.48, 0)
+  renderer.setRenderTarget(rt)
+  renderer.render(sc, c)
+  const px = new Uint8Array(128 * 128 * 4)
+  renderer.readRenderTargetPixels(rt, 0, 0, 128, 128, px)
+  renderer.setRenderTarget(null)
+  sc.remove(entry.tree)
+  rt.dispose()
+  const cv = document.createElement('canvas')
+  cv.width = cv.height = 128
+  const g = cv.getContext('2d')
+  const img = g.createImageData(128, 128)
+  for (let y = 0; y < 128; y++)
+    img.data.set(px.subarray((127 - y) * 128 * 4, (128 - y) * 128 * 4), y * 128 * 4)
+  g.putImageData(img, 0, 0)
+  return cv.toDataURL()
+}
+
+// ---------- boot ----------
+const loadFill = document.getElementById('load-fill')
+const loadMsg = document.getElementById('load-msg')
+const nextFrame = () => new Promise((r) => requestAnimationFrame(r))
+
+async function boot() {
+  loadMsg.textContent = '숲을 만드는 중…'
+  await nextFrame()
+  world = buildWorld(scene, renderer)
+  grove = new Grove(scene)
+  nurseryGrove = new Grove(scene)
+  visitors = new VisitorSystem(scene, PATHS.trail, ENTRANCE)
+  world.bgSeason = seasonEntries(world.bgModels)
+  for (const z of ZONES) addBenches(z.id)
+  cam.tx = cam.fx = ENTRANCE.x
+  cam.tz = cam.fz = ENTRANCE.z - world.radius * 0.25
+  loadFill.style.width = '8%'
+
+  let done = 0
+  const total = SPECIES.length * 3
+  for (const s of SPECIES)
+    for (let st = 0; st < 3; st++) {
+      buildModel(s, st)
+      done++
+      loadFill.style.width = Math.round(8 + (done / total) * 82) + '%'
+      loadMsg.textContent = `${s.ko} ${['묘목', '어린나무', '성목'][st]} 준비 중…`
+      await nextFrame()
+    }
+  loadMsg.textContent = '도감 그림을 그리는 중…'
+  await nextFrame()
+  for (const s of SPECIES) UI.thumbs.set(s.id, makeThumb(buildModel(s, 2)))
+  loadFill.style.width = '100%'
+
+  const data = load()
+  if (data) {
+    const { trees, nursery } = applySave(data)
+    for (const t of trees) {
+      const rec = grove.add(spec(t.spec), t.stage, t.x, t.z, t.plantedDay)
+      rec.zoneId = t.zoneId
+      rec.y = groundHeight(t.x, t.z)
+      grove._flush(grove.slots.get(rec.spec.id + '|' + rec.stage))
+    }
+    for (const n of nursery) {
+      const s = spec(n.spec)
+      state.nursery.push({ slot: n.slot, spec: s, grade: n.grade, growth: n.growth, moist: n.moist })
+    }
+    if (state.buildings.shop) addBuilding('shop')
+    if (state.buildings.cafe) addBuilding('cafe')
+    for (const [id, on] of Object.entries(state.donationBoxes)) if (on) addDonationBox(id)
+    refreshNursery()
+  }
+
+  UI.initUI({
+    grove,
+    beds: world.beds,
+    actions: {
+      zoneAt: (x, z) => zoneAt(x, z, state.unlockedZones),
+      plantFromNursery,
+      refreshNursery,
+      addBuilding,
+      addDonationBox,
+      unlockZone: () => {},
+    },
+  })
+
+  document.getElementById('loading').style.display = 'none'
+  if (TEST) testScenario()
+  if (CLOSE) {
+    const [cx, cz] = CLOSE.split(',').map(Number)
+    cam.tx = cam.fx = cx; cam.tz = cam.fz = cz
+    cam.dist = Number(PARAMS.get('dist') || 26); cam.pitch = 0.42
+  }
+  if (PARAMS.get('focus') === 'nursery') {
+    const { x0, z0, x1, z1 } = NURSERY.rect
+    cam.tx = cam.fx = (x0 + x1) / 2; cam.tz = cam.fz = (z0 + z1) / 2
+    cam.dist = Number(PARAMS.get('dist') || 30); cam.pitch = 0.5
+  }
+  if (PARAMS.get('focus') === 'gate') {
+    cam.tx = cam.fx = ENTRANCE.x; cam.tz = cam.fz = ENTRANCE.z - 8
+    cam.dist = Number(PARAMS.get('dist') || 26); cam.pitch = 0.35
+  }
+  if (DAY_OVERRIDE !== null) state.day = Number(DAY_OVERRIDE)
+  if (PARAMS.has('plant')) {
+    // simulate the full tap-to-plant path: pick the first 완성 seedling, plant at zone A centre
+    setTimeout(() => {
+      const n = state.nursery.find((x) => x.growth >= 2)
+      if (n) {
+        UI.setPlantMode(n)
+        const zr = ZONES[0].rect
+        UI.tryPlantAt((zr.x0 + zr.x1) / 2, (zr.z0 + zr.z1) / 2)
+      }
+    }, 1200)
+  }
+  if (PARAMS.has('lineup')) {
+    // asset-review hook: one of each visitor model in a row at the gate
+    const { VISITOR_MODELS, loadScaledWithAnims } = await import('./assets.js')
+    for (let i = 0; i < VISITOR_MODELS.length; i++) {
+      const { obj } = await loadScaledWithAnims(VISITOR_MODELS[i], 1.6)
+      obj.position.set(ENTRANCE.x - 2.3 + i * 1.15, 0, ENTRANCE.z - 6)
+      obj.position.y = groundHeight(obj.position.x, obj.position.z)
+      scene.add(obj)
+    }
+    cam.tx = cam.fx = ENTRANCE.x; cam.tz = cam.fz = ENTRANCE.z - 6
+    cam.dist = 15; cam.pitch = 0.14
+  }
+  if (SHEET) setTimeout(() => {
+    ({ plant: document.getElementById('nav-plant'), comp: document.getElementById('nav-comp'), mgmt: document.getElementById('nav-mgmt') })[SHEET].click()
+  }, 800)
+  loop()
+}
+
+function testScenario() {
+  state.money = 90000
+  state.unlockedZones.push('B', 'C')
+  state.unlockedSpecies = SPECIES.map((s) => s.id)
+  const pick = ['oak', 'maple', 'cherry', 'birch', 'spruce', 'rmaple', 'pine', 'ash', 'gum', 'apple']
+  let i = 0
+  for (const z of ZONES) {
+    const { x0, z0, x1, z1 } = z.rect
+    const n = z.id === 'C' ? 3 : 4
+    for (let k = 0; k < n; k++) {
+      const x = x0 + (x1 - x0) * (0.2 + 0.6 * ((k * 0.37 + 0.13) % 1))
+      const zz = z0 + (z1 - z0) * (0.2 + 0.6 * ((k * 0.53 + 0.29) % 1))
+      const s = spec(pick[i++ % pick.length])
+      const stage = i % 3
+      const rec = grove.add(s, stage, x, zz, state.day - (stage === 2 ? 25 : 2))
+      rec.zoneId = z.id
+      rec.y = groundHeight(x, zz)
+      grove._flush(grove.slots.get(rec.spec.id + '|' + rec.stage))
+    }
+  }
+  plantSeed(0, 'cherry'); plantSeed(1, 'gum'); plantSeed(2, 'maple')
+  state.nursery.forEach((n, idx) => { n.growth = [2, 1.4, 0.6][idx]; n.grade = [2, 1, 0][idx] })
+  refreshNursery()
+  state.speed = 3
+  state.day = 14
+  addBuilding('shop'); state.buildings.shop = true
+  addDonationBox('A'); state.donationBoxes.A = true
+  for (let k = 0; k < 8; k++) spawnVisitor()
+}
+
+// ---------- visitors ----------
+let spawnTimer = 0
+function spawnVisitor() {
+  const open = ZONES.filter((z) => state.unlockedZones.includes(z.id))
+  if (!open.length) return
+  const picks = [open[Math.floor(Math.random() * open.length)]]
+  if (open.length > 1 && Math.random() < 0.5) {
+    const other = open.filter((z) => z !== picks[0])
+    picks.push(other[Math.floor(Math.random() * other.length)])
+  }
+  visitors.spawn(picks)
+}
+function tickVisitorFlow(dt) {
+  spawnTimer -= dt
+  const cap = visitorCapacity(grove.trees)
+  const dayFrac = state.day % 1
+  const open = dayFrac > 0.15 && dayFrac < 0.85
+  if (open && state.speed > 0 && visitors.list.length < cap && spawnTimer <= 0) {
+    spawnVisitor()
+    spawnTimer = 2.5 + Math.random() * 3
+  }
+  visitors.update(dt)
+  for (const v of visitors.drainFinished()) {
+    const spend = visitorSpend(grove.trees, v.visited)
+    state.money += spend
+    state.totalEarned += spend
+    state.totalVisitors++
+  }
+}
+
+// ---------- main loop ----------
+let last = performance.now()
+let windT = 0
+let saveTimer = 0
+function loop() {
+  requestAnimationFrame(loop)
+  const now = performance.now()
+  const dt = Math.min(0.1, (now - last) / 1000)
+  last = now
+  const sdt = dt * state.speed
+
+  const dtDays = sdt / DAY_SECONDS
+  if (state.speed > 0) {
+    const events = tick(dtDays, grove.trees)
+    for (const ev of events) if (ev.type === 'grade') UI.toast(`${ev.n.spec.ko} 묘목이 ${['일반', '우수', '최고급'][ev.n.grade]} 등급이 되었습니다`)
+    tickGrowth()
+    const did = autoTick(null, world.beds)
+    for (const d of did) UI.toast('[위임] ' + d)
+    if (did.length) refreshNursery()
+    refreshNursery()
+  }
+  tickVisitorFlow(sdt)
+
+  const k = seasonOf(state.day)
+  const f = seasonBlend(state.day)
+  grove.applySeason(k, f)
+  nurseryGrove.applySeason(k, f)
+  if (world.bgSeason) applySeasonTo(world.bgSeason, k, f)
+  const ground = world.group.getObjectByName('Ground')
+  if (ground) ground.material.color = tintGround(k, f)
+
+  // zone highlight while planting
+  const planting = !!UI.getPlantTarget()
+  for (const z of ZONES) {
+    const m = world.zoneMeshes[z.id]
+    m.material.opacity = planting && state.unlockedZones.includes(z.id) ? 0.22 : 0
+  }
+
+  // fog breathes with camera distance so overviews stay readable
+  const fogF = Math.max(0.6, cam.dist / 110)
+  scene.fog.near = world.radius * 0.75 * fogF
+  scene.fog.far = world.radius * 3.2 * fogF
+
+  windT += dt
+  const gust = 0.55 + 0.25 * Math.sin(windT * 0.23) + 0.12 * Math.sin(windT * 0.71)
+  grove.updateWind(windT, gust)
+  nurseryGrove.updateWind(windT, gust)
+  world.forest.updateWind?.(windT, gust * 0.8)
+  world.forest.updateLOD?.(camera)
+  world.updateGrass(camera, windT, gust)
+
+  if (PARAMS.get('focus') === 'visitor' && visitors.list.length) {
+    const v = visitors.list[Math.floor(visitors.list.length / 2)].mesh.position
+    cam.tx = cam.fx = v.x; cam.tz = cam.fz = v.z
+    cam.dist = Number(PARAMS.get('dist') || 8); cam.pitch = 0.32
+  }
+
+  updateCamera(dt)
+  UI.updateHUD(grove, visitors.list.length)
+  renderer.render(scene, camera)
+
+  saveTimer += dt
+  if (saveTimer > 15) { saveTimer = 0; save(grove) }
+
+  if (STATS) {
+    const el = document.getElementById('err')
+    el.style.display = 'block'
+    el.style.top = 'auto'; el.style.bottom = '150px'
+    const ri = renderer.info.render
+    el.textContent = `calls ${ri.calls} | tris ${ri.triangles} | trees ${grove.trees.length} | visitors ${visitors.list.length}`
+  }
+}
+addEventListener('visibilitychange', () => { if (document.hidden) save(grove) })
+
+boot().catch((e) => {
+  const el = document.getElementById('err')
+  el.style.display = 'block'
+  el.textContent += 'boot: ' + (e.stack || e.message) + '\n'
+})
+
+window.__game = { state }

@@ -1,0 +1,239 @@
+// HUD, sheets (심기/도감/경영), toasts, planting banner.
+import { SPECIES, STAGES } from './trees.js'
+import { ZONES } from './world.js'
+import {
+  state, spec, zone, SEASONS, yearOf, dayOfSeason, GRADES,
+  plantSeed, sellSeedling, fulfillOrder, visitorCapacity,
+} from './sim.js'
+
+const $ = (id) => document.getElementById(id)
+const won = (n) => n.toLocaleString('ko-KR') + '원'
+
+export const thumbs = new Map() // specId -> dataURL (mature model snapshot)
+
+export function toast(msg) {
+  const el = document.createElement('div')
+  el.className = 'toast'
+  el.textContent = msg
+  $('toasts').appendChild(el)
+  setTimeout(() => el.remove(), 2700)
+}
+
+export function updateHUD(grove, visitors) {
+  $('st-date').textContent = `${yearOf(state.day)}년차 · ${SEASONS[Math.floor(state.day / 10) % 4]} ${dayOfSeason(state.day)}일`
+  $('st-money').textContent = won(state.money)
+  $('st-visitors').textContent = visitors
+  $('st-rep').textContent = Math.round(state.reputation)
+}
+
+// ---------- sheet plumbing ----------
+let openKind = null
+let ctx = null // {grove, beds, actions}
+export function initUI(context) {
+  ctx = context
+  for (const btn of document.querySelectorAll('#speed button'))
+    btn.onclick = () => {
+      state.speed = Number(btn.dataset.s)
+      document.querySelectorAll('#speed button').forEach((b) => b.classList.toggle('on', b === btn))
+    }
+  $('nav-plant').onclick = () => toggleSheet('plant')
+  $('nav-comp').onclick = () => toggleSheet('comp')
+  $('nav-mgmt').onclick = () => toggleSheet('mgmt')
+  $('sheet-wrap').onclick = (e) => { if (e.target.id === 'sheet-wrap') closeSheet() }
+  $('plant-cancel').onclick = () => setPlantMode(null)
+}
+export function closeSheet() {
+  $('sheet-wrap').classList.remove('open')
+  openKind = null
+  for (const b of document.querySelectorAll('#nav button')) b.classList.remove('on')
+}
+function toggleSheet(kind) {
+  if (openKind === kind) return closeSheet()
+  openKind = kind
+  for (const b of document.querySelectorAll('#nav button')) b.classList.remove('on')
+  $({ plant: 'nav-plant', comp: 'nav-comp', mgmt: 'nav-mgmt' }[kind]).classList.add('on')
+  renderSheet()
+  $('sheet-wrap').classList.add('open')
+}
+export function rerenderIfOpen() { if (openKind) renderSheet() }
+
+function renderSheet() {
+  const body = $('sheet-body')
+  if (openKind === 'plant') renderPlant(body)
+  else if (openKind === 'comp') renderComp(body)
+  else renderMgmt(body)
+}
+
+// ---------- 심기 ----------
+function renderPlant(body) {
+  $('sheet-title').textContent = '심기'
+  $('sheet-sub').textContent = `보유 ${won(state.money)}`
+  const nurseryCards = state.nursery.map((n, i) => {
+    const ready = n.growth >= 2
+    return `<div class="card" data-nursery="${i}">
+      ${thumbs.get(n.spec.id) ? `<img src="${thumbs.get(n.spec.id)}">` : '<div style="height:56px"></div>'}
+      <div class="nm">${n.spec.ko}</div>
+      <div class="lat">${GRADES[n.grade]} · ${ready ? '완성' : STAGES[Math.floor(n.growth)] + ' ' + Math.round((n.growth % 1) * 100) + '%'}</div>
+      <div class="cost">${ready ? '정원에 옮겨심기' : '키우는 중'}</div>
+    </div>`
+  }).join('')
+  const seedCards = SPECIES.filter((s) => state.unlockedSpecies.includes(s.id)).map((s) => {
+    const seedCost = Math.round(s.cost * 0.35)
+    return `<div class="card" data-seed="${s.id}">
+      ${thumbs.get(s.id) ? `<img src="${thumbs.get(s.id)}">` : '<div style="height:56px"></div>'}
+      <div class="nm">${s.ko}</div>
+      <div class="lat">${s.hint}</div>
+      <div class="cost">씨앗 ${won(seedCost)}</div>
+    </div>`
+  }).join('')
+  body.innerHTML = `
+    <p style="font:500 12px 'Noto Sans KR';color:var(--ink-soft);margin-bottom:8px">묘목장 (자란 묘목을 눌러 정원에 옮겨심기)</p>
+    <div class="cards" style="margin-bottom:14px">${nurseryCards || '<p style="grid-column:1/-1;font:400 12px \'Noto Sans KR\';color:var(--ink-soft);padding:10px 0">비어 있습니다. 아래에서 씨앗을 골라 묘목장에 심으세요.</p>'}</div>
+    <p style="font:500 12px 'Noto Sans KR';color:var(--ink-soft);margin-bottom:8px">씨앗 주머니 (묘목장 빈 상자에 자동으로 심김)</p>
+    <div class="cards">${seedCards}</div>`
+  body.querySelectorAll('[data-seed]').forEach((el) => {
+    el.onclick = () => {
+      const s = spec(el.dataset.seed)
+      const freeBed = ctx.beds.findIndex((_, i) => !state.nursery.some((n) => n.slot === i))
+      if (freeBed < 0) return toast('묘목장이 가득 찼습니다')
+      if (plantSeed(freeBed, s.id)) {
+        toast(`묘목장에 ${s.ko} 씨앗을 심었습니다`)
+        ctx.actions.refreshNursery()
+        rerenderIfOpen()
+      } else toast('자금이 부족합니다')
+    }
+  })
+  body.querySelectorAll('[data-nursery]').forEach((el) => {
+    el.onclick = () => {
+      const n = state.nursery[Number(el.dataset.nursery)]
+      if (!n) return
+      if (n.growth < 2) return toast('아직 자라는 중입니다')
+      closeSheet()
+      setPlantMode(n)
+    }
+  })
+}
+
+// ---------- planting mode ----------
+let plantTarget = null
+export function setPlantMode(n) {
+  plantTarget = n
+  const b = $('plant-banner')
+  if (n) {
+    $('plant-label').textContent = `${n.spec.ko} · ${GRADES[n.grade]} — 심을 구역을 누르세요`
+    b.classList.add('on')
+  } else b.classList.remove('on')
+}
+export function getPlantTarget() { return plantTarget }
+export function tryPlantAt(x, z) {
+  if (!plantTarget) return false
+  const zn = ctx.actions.zoneAt(x, z)
+  if (!zn) { toast('심을 수 있는 구역이 아닙니다'); return true }
+  ctx.actions.plantFromNursery(plantTarget, zn, x, z)
+  plantTarget = null
+  $('plant-banner').classList.remove('on')
+  return true
+}
+
+// ---------- 도감 ----------
+function renderComp(body) {
+  $('sheet-title').textContent = '수목 도감'
+  $('sheet-sub').textContent = `${state.discovered.length} / ${SPECIES.length}종`
+  body.innerHTML = `<div class="comp-grid">` + SPECIES.map((s) => {
+    const found = state.discovered.includes(s.id)
+    const count = ctx.grove.trees.filter((t) => t.spec.id === s.id).length
+    if (!found)
+      return `<div class="comp-item unknown"><div class="sil">?</div><div class="nm">미발견</div><div class="meta">${state.unlockedSpecies.includes(s.id) ? s.hint : '씨앗 상점에서 개방'}</div></div>`
+    return `<div class="comp-item">
+      ${thumbs.get(s.id) ? `<img src="${thumbs.get(s.id)}">` : ''}
+      <div class="nm">${s.ko}</div>
+      <div class="meta">${s.name}</div>
+      <div class="meta">정원 ${count}그루</div>
+    </div>`
+  }).join('') + `</div>`
+}
+
+// ---------- 경영 ----------
+function renderMgmt(body) {
+  $('sheet-title').textContent = '경영'
+  $('sheet-sub').textContent = `누적 수입 ${won(state.totalEarned)}`
+  const cap = visitorCapacity(ctx.grove.trees)
+  const orderRows = state.orders.map((o, i) => {
+    const s = spec(o.specId)
+    const have = state.nursery.filter((n) => n.spec.id === o.specId && n.grade >= o.grade).length
+    return `<div class="mrow"><h3>주문: ${s.ko} ${GRADES[o.grade]} × ${o.qty} <span class="val">${won(o.reward)}</span></h3>
+      <p>남은 기한 ${Math.ceil(o.daysLeft)}일 · 보유 ${have}/${o.qty}</p>
+      <button class="btn" data-order="${i}" ${have >= o.qty ? '' : 'disabled'}>납품</button></div>`
+  }).join('')
+  const sellRows = state.nursery.length
+    ? state.nursery.map((n, i) => {
+        const price = Math.round(n.spec.cost * 0.5 * [1, 1.8, 3.2][n.grade])
+        return `<div class="mrow"><div class="rowline"><h3>${n.spec.ko} · ${GRADES[n.grade]}</h3>
+          <button class="btn ghost" data-sell="${i}">${won(price)}에 판매</button></div>
+          <p>수분 ${Math.round(n.moist * 100)}% · 성장 ${Math.round(n.growth / 2 * 100)}%</p></div>`
+      }).join('')
+    : '<p style="font:400 12px \'Noto Sans KR\';color:var(--ink-soft);padding:8px 2px">묘목장이 비어 있습니다.</p>'
+  body.innerHTML = `
+    <div class="mrow"><div class="rowline"><h3>자동 위임</h3><button class="tgl ${state.auto ? 'on' : ''}" id="m-auto"><i></i></button></div>
+      <p>물 주기, 여유 자금으로 씨앗 심기, 묘목장이 꽉 차면 최고급 묘목 판매까지 맡깁니다.</p></div>
+
+    <div class="mrow"><h3>입장료 <span class="val">${won(state.admission)}</span></h3>
+      <input type="range" id="m-adm" min="0" max="5000" step="250" value="${state.admission}">
+      <p>예상 방문객 약 ${cap}명/일 — 비쌀수록 줄어듭니다. 평판과 수종 다양성이 늘리는 쪽입니다.</p></div>
+
+    <div class="mrow"><h3>하늘 정원(C) 프리미엄 티켓 <span class="val">${won(state.premiumTicket)}</span></h3>
+      <input type="range" id="m-prem" min="0" max="8000" step="500" value="${state.premiumTicket}" ${state.unlockedZones.includes('C') ? '' : 'disabled'}>
+      <p>${state.unlockedZones.includes('C') ? 'C 구역 입장에 추가로 받습니다.' : 'C 구역 개방 후 설정할 수 있습니다.'}</p></div>
+
+    <div class="mrow"><h3>시설</h3>
+      <p>매점: 방문객 15% 증가, 절반이 700원 소비 · 카페: 20% 증가, 65%가 1,200원 소비</p>
+      <button class="btn" id="m-shop" ${state.buildings.shop || state.money < 6000 ? 'disabled' : ''}>매점 짓기 ${won(6000)}</button>
+      <button class="btn" id="m-cafe" ${state.buildings.cafe || state.money < 15000 ? 'disabled' : ''}>카페 짓기 ${won(15000)}</button></div>
+
+    <div class="mrow"><h3>기부함</h3><p>구역에 놓으면 손님이 매력만큼 기부합니다 (구역당 2,000원)</p>
+      ${ZONES.map((z) => `<div class="rowline" style="margin-top:6px"><span style="font:500 12.5px 'Noto Sans KR'">${z.ko}</span>
+        <button class="btn ghost" data-box="${z.id}" ${state.donationBoxes[z.id] || state.money < 2000 || !state.unlockedZones.includes(z.id) ? 'disabled' : ''}>${state.donationBoxes[z.id] ? '설치됨' : won(2000)}</button></div>`).join('')}</div>
+
+    <div class="mrow"><h3>구역 개방</h3>
+      ${ZONES.filter((z) => !state.unlockedZones.includes(z.id)).map((z) => `<button class="btn" data-zone="${z.id}" ${state.money < z.cost ? 'disabled' : ''}>${z.ko} 개방 ${won(z.cost)}</button>`).join(' ') || '<p>모든 구역이 열렸습니다.</p>'}</div>
+
+    <div class="mrow"><h3>씨앗 개방</h3>
+      ${SPECIES.filter((s) => !state.unlockedSpecies.includes(s.id)).map((s) => `<button class="btn ghost" data-unlock="${s.id}" style="margin:4px 4px 0 0" ${state.money < s.cost ? 'disabled' : ''}>${s.ko} ${won(s.cost)}</button>`).join('') || '<p>모든 씨앗을 개방했습니다.</p>'}</div>
+
+    <div class="mrow"><h3>묘목 주문 게시판</h3>${orderRows || '<p>새 주문을 기다리는 중입니다.</p>'}</div>
+    <div class="mrow"><h3>묘목 판매</h3>${sellRows}</div>
+  `
+  $('m-auto').onclick = () => { state.auto = !state.auto; toast(state.auto ? '자동 위임을 켰습니다' : '자동 위임을 껐습니다'); rerenderIfOpen() }
+  $('m-adm').oninput = (e) => { state.admission = Number(e.target.value); rerenderIfOpen() }
+  const prem = $('m-prem')
+  if (prem) prem.oninput = (e) => { state.premiumTicket = Number(e.target.value); rerenderIfOpen() }
+  $('m-shop').onclick = () => { state.money -= 6000; state.buildings.shop = true; ctx.actions.addBuilding('shop'); toast('매점을 지었습니다'); rerenderIfOpen() }
+  $('m-cafe').onclick = () => { state.money -= 15000; state.buildings.cafe = true; ctx.actions.addBuilding('cafe'); toast('카페를 지었습니다'); rerenderIfOpen() }
+  body.querySelectorAll('[data-box]').forEach((b) => b.onclick = () => {
+    state.money -= 2000; state.donationBoxes[b.dataset.box] = true
+    ctx.actions.addDonationBox(b.dataset.box); toast('기부함을 놓았습니다'); rerenderIfOpen()
+  })
+  body.querySelectorAll('[data-zone]').forEach((b) => b.onclick = () => {
+    const z = zone(b.dataset.zone)
+    state.money -= z.cost; state.unlockedZones.push(z.id)
+    ctx.actions.unlockZone(z.id); toast(`${z.ko}을(를) 개방했습니다`); rerenderIfOpen()
+  })
+  body.querySelectorAll('[data-unlock]').forEach((b) => b.onclick = () => {
+    const s = spec(b.dataset.unlock)
+    state.money -= s.cost; state.unlockedSpecies.push(s.id)
+    toast(`${s.ko} 씨앗을 개방했습니다`); rerenderIfOpen()
+  })
+  body.querySelectorAll('[data-sell]').forEach((b) => b.onclick = () => {
+    const n = state.nursery[Number(b.dataset.sell)]
+    if (!n) return
+    const p = sellSeedling(n)
+    toast(`${n.spec.ko} 묘목 판매 +${won(p)}`)
+    ctx.actions.refreshNursery(); rerenderIfOpen()
+  })
+  body.querySelectorAll('[data-order]').forEach((b) => b.onclick = () => {
+    const o = state.orders[Number(b.dataset.order)]
+    if (!o) return
+    const r = fulfillOrder(o)
+    if (r) { toast(`주문 납품 완료 +${won(r)}`); ctx.actions.refreshNursery(); rerenderIfOpen() }
+  })
+}
