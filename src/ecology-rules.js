@@ -21,3 +21,16 @@ export function crowHabitat(trees, zoneIds, quietZones, weather, recentRain) {
   }
 }
 export const wildlifeName = { [BUTTERFLY]: '나비', [CROW]: '까마귀' }
+
+export const RABBIT = 'rabbit'
+export const EAGLE = 'eagle'
+wildlifeName[RABBIT] = '토끼'
+wildlifeName[EAGLE] = '독수리'
+export function seasonalHabitat(trees, season, day, weather) {
+  const matureTree = trees.find(t => t.zoneId && t.stage >= 1)
+  const dayOfSeason = Math.floor(day) % 10
+  return {
+    [RABBIT]: season === 3 && weather.snow >= .45 ? matureTree : undefined,
+    [EAGLE]: season === 2 && dayOfSeason >= 3 && dayOfSeason <= 8 && weather.kind === 'clear' ? matureTree : undefined,
+  }
+}

@@ -1,4 +1,5 @@
-import { PILOT_ZONE, BUTTERFLY, CROW, wildlifeName, butterflyHabitat, crowHabitat, habitatStatus } from './ecology-rules.js'
+import { createSeasonParticles } from './season-particles.js'
+import { PILOT_ZONE, BUTTERFLY, CROW, wildlifeName, butterflyHabitat, crowHabitat, habitatStatus, seasonalHabitat } from './ecology-rules.js'
 import { createEcologyView, createHabitatView } from './ecology-view.js'
 import { weatherAt, weatherAttendance, recentRain } from './weather.js'
 import { buildWeatherView } from './weather-view.js'
@@ -34,6 +35,7 @@ const camera = new T.PerspectiveCamera(55, innerWidth / innerHeight, 0.5, 2000)
 const weatherView = buildWeatherView(scene)
 const WHITE_GROUND = new T.Color(1, 1, 1)
 const habitatView = createHabitatView(scene)
+const seasonParticles = createSeasonParticles(scene)
 
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight
@@ -359,6 +361,7 @@ async function boot() {
     const rec = grove.add(spec('cherry'), 2, x, zz, -35)
     rec.zoneId = z.id; rec.y = groundHeight(x, zz); grove._flush(rec.slot)
     cam.tx = cam.fx = x; cam.tz = cam.fz = zz; cam.dist = 17; cam.pitch = 0.37
+    if (PARAMS.has('eagle')) { cam.dist = 47; cam.pitch = .44; cam.tz = cam.fz = zz - 5 }
     if (PARAMS.has('habitat')) {
       const tree = grove.add(spec('oak'), 2, x + 5, zz - 2, -35)
       tree.zoneId = z.id; tree.y = groundHeight(tree.x, tree.z); grove._flush(tree.slot)
@@ -582,7 +585,9 @@ function loop() {
     nextHabitatReview = now + 350
     habitatView(Object.fromEntries(state.unlockedZones.map(id => [id, habitatStatus(grove.trees,id,state.quietZones[id],wetHabitat)])), weather.kind, groundHeight)
   }
+  seasonParticles(k, grove.trees, cam.fx, cam.fz, sdt)
   ecology.update({
+    ...seasonalHabitat(grove.trees,k,state.day,weather),
     [BUTTERFLY]: butterflyHabitat(grove.trees, k, weather.kind),
     [CROW]: crowHabitat(grove.trees, state.unlockedZones, state.quietZones, weather.kind, wetHabitat),
   }, sdt)

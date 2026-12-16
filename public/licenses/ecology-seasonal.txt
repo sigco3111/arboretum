@@ -1,0 +1,6 @@
+Rabbit: Kenney Cube Pets, CC0 1.0 Universal.
+https://kenney.nl/assets/cube-pets
+Game asset library copy: https://github.com/sigco3111/assets-3d-lowpoly/releases/download/v8.10/cube-pets.zip
+Eagle: Pixor Library, CC0 1.0 Universal.
+https://pixor.art/library/creatures/eagle/
+https://creativecommons.org/publicdomain/zero/1.0/
