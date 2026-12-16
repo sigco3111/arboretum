@@ -20,6 +20,7 @@ export const state = {
   nursery: [], // {slot, spec, grade, growth (0..2 fractional), moist 0..1}
   buildings: { shop: false, cafe: false },
   donationBoxes: { A: false, B: false, C: false },
+  satAvg: null, // rolling visitor satisfaction 0..100
   admission: 1000,
   premiumTicket: 2000, // zone C extra
   auto: { on: false, water: true, plant: true, sell: true },
@@ -163,18 +164,26 @@ function tickVisitors(dtDays, trees, events) {
   // visitor spawn/despawn handled by caller with real-time dt; here economy per visitor-day is approximated per spawn in visitors.js
 }
 
-// per-visitor spend when they finish their visit
-export function visitorSpend(trees, visitedZoneIds) {
+// per-visitor visit result: spend + satisfaction (satisfaction feeds reputation)
+export function visitorVisit(trees, visitedZoneIds) {
+  const div = new Set(trees.map((t) => t.spec.id)).size
+  let sat = 50 + Math.min(30, visitedZoneIds.reduce((s, id) => s + zoneAppeal(id, trees), 0) * 0.8)
+  sat += Math.min(10, div * 1.2)
+  sat -= Math.max(0, (state.admission - 800) / 4000) * 35
+  if (state.buildings.shop) sat += 4
+  if (state.buildings.cafe) sat += 6
+  sat = Math.max(0, Math.min(100, sat + (Math.random() * 14 - 7)))
+
   let spend = state.admission
-  const appeal = visitedZoneIds.reduce((s, id) => s + zoneAppeal(id, trees), 0)
   for (const id of visitedZoneIds) {
     if (zone(id).premium) spend += state.premiumTicket
-    if (state.donationBoxes[id])
-      spend += Math.round(Math.min(1200, 120 + appeal * 8) * (0.6 + Math.random() * 0.8))
+    if (state.donationBoxes[id] && sat > 55)
+      spend += Math.round(Math.min(1200, 120 + zoneAppeal(id, trees) * 8) * (0.6 + Math.random() * 0.8))
   }
-  if (state.buildings.shop && Math.random() < 0.5) spend += 700
-  if (state.buildings.cafe && Math.random() < 0.65) spend += 1200
-  return spend
+  // gift shop: souvenirs scale with collection diversity; cafe spend scales with satisfaction
+  if (state.buildings.shop && Math.random() < 0.25 + sat / 200) spend += 400 + div * 60
+  if (state.buildings.cafe && Math.random() < 0.3 + sat / 200) spend += Math.round(900 + sat * 5)
+  return { spend, sat }
 }
 
 // ---------- main tick (dtDays fractional game days) ----------

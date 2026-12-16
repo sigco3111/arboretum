@@ -41,7 +41,7 @@ export function initUI(context) {
   $('nav-comp').onclick = () => toggleSheet('comp')
   $('nav-mgmt').onclick = () => toggleSheet('mgmt')
   $('sheet-wrap').onclick = (e) => { if (e.target.id === 'sheet-wrap') closeSheet() }
-  $('plant-cancel').onclick = () => setPlantMode(null)
+  $('plant-cancel').onclick = () => { setPlantMode(null); setPlaceMode(null) }
 }
 export function closeSheet() {
   $('sheet-wrap').classList.remove('open')
@@ -139,6 +139,17 @@ export function setPlantMode(n) {
   } else b.classList.remove('on')
 }
 export function getPlantTarget() { return plantTarget }
+
+// ---------- facility placement mode (매점/카페 위치를 탭으로 지정) ----------
+let placeTarget = null
+const PLACE_LABEL = { shop: '매점을 놓을 자리를 누르세요 (산책로 근처, 6,000원)', cafe: '카페를 놓을 자리를 누르세요 (산책로 근처, 15,000원)' }
+export function setPlaceMode(kind) {
+  placeTarget = kind
+  const b = $('plant-banner')
+  if (kind) { $('plant-label').textContent = PLACE_LABEL[kind]; b.classList.add('on') }
+  else if (!plantTarget) b.classList.remove('on')
+}
+export function getPlaceTarget() { return placeTarget }
 export function tryPlantAt(x, z) {
   if (!plantTarget) return false
   const zn = ctx.actions.zoneAt(x, z)
@@ -204,14 +215,15 @@ function renderMgmt(body) {
 
     <div class="mrow"><h3>입장료 <span class="val">${won(state.admission)}</span></h3>
       <input type="range" id="m-adm" min="0" max="5000" step="250" value="${state.admission}">
-      <p>예상 방문객 약 ${cap}명/일 — 비쌀수록 줄어듭니다. 평판과 수종 다양성이 늘리는 쪽입니다.</p></div>
+      <p>예상 방문객 약 ${cap}명/일 — 비쌀수록 줄어듭니다. 평판과 수종 다양성이 늘리는 쪽입니다.</p>
+      <p>최근 방문객 만족도 ${state.satAvg == null ? '–' : Math.round(state.satAvg) + '%'} — 만족한 손님이 평판을 올리고 더 많이 씁니다.</p></div>
 
     <div class="mrow"><h3>하늘 정원(C) 프리미엄 티켓 <span class="val">${won(state.premiumTicket)}</span></h3>
       <input type="range" id="m-prem" min="0" max="8000" step="500" value="${state.premiumTicket}" ${state.unlockedZones.includes('C') ? '' : 'disabled'}>
       <p>${state.unlockedZones.includes('C') ? 'C 구역 입장에 추가로 받습니다.' : 'C 구역 개방 후 설정할 수 있습니다.'}</p></div>
 
     <div class="mrow"><h3>시설</h3>
-      <p>매점: 방문객 15% 증가, 절반이 700원 소비 · 카페: 20% 증가, 65%가 1,200원 소비</p>
+      <p>놓을 자리를 직접 고릅니다. 매점: 방문객 15% 증가, 도감 수집이 많을수록 기념품 매출 증가 · 카페: 20% 증가, 만족한 손님이 더 많이 소비</p>
       <button class="btn" id="m-shop" ${state.buildings.shop || state.money < 6000 ? 'disabled' : ''}>매점 짓기 ${won(6000)}</button>
       <button class="btn" id="m-cafe" ${state.buildings.cafe || state.money < 15000 ? 'disabled' : ''}>카페 짓기 ${won(15000)}</button></div>
 
@@ -250,8 +262,8 @@ function renderMgmt(body) {
   $('m-adm').oninput = (e) => { state.admission = Number(e.target.value); rerenderIfOpen() }
   const prem = $('m-prem')
   if (prem) prem.oninput = (e) => { state.premiumTicket = Number(e.target.value); rerenderIfOpen() }
-  $('m-shop').onclick = () => { state.money -= 6000; state.buildings.shop = true; ctx.actions.addBuilding('shop'); toast('매점을 지었습니다'); rerenderIfOpen() }
-  $('m-cafe').onclick = () => { state.money -= 15000; state.buildings.cafe = true; ctx.actions.addBuilding('cafe'); toast('카페를 지었습니다'); rerenderIfOpen() }
+  $('m-shop').onclick = () => { closeSheet(); setPlaceMode('shop') }
+  $('m-cafe').onclick = () => { closeSheet(); setPlaceMode('cafe') }
   body.querySelectorAll('[data-box]').forEach((b) => b.onclick = () => {
     state.money -= 2000; state.donationBoxes[b.dataset.box] = true
     ctx.actions.addDonationBox(b.dataset.box); toast('기부함을 놓았습니다'); rerenderIfOpen()

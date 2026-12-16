@@ -4,7 +4,7 @@ import { SPECIES, Grove, buildModel, STAGE_DAYS, applySeasonTo, seasonEntries, a
 import { buildWorld, zoneAt, ZONES, NURSERY, PATHS, ENTRANCE, tintGround, PLOT } from './world.js'
 import { groundHeight } from './world-forest.js'
 import {
-  state, spec, seasonOf, seasonBlend, tick, autoTick, visitorCapacity, visitorSpend,
+  state, spec, seasonOf, seasonBlend, tick, autoTick, visitorCapacity, visitorVisit,
   save, load, applySave, DAY_SECONDS, takeSeedling, plantSeed, checkCompRewards,
 } from './sim.js'
 import { VisitorSystem } from './visitors.js'
@@ -58,7 +58,7 @@ function updateCamera(dt) {
   // two-finger twist rotates, two-finger vertical drag tilts
   el.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 || pointers.size >= 2 || !world) return
-    el.setPointerCapture(e.pointerId)
+    try { el.setPointerCapture(e.pointerId) } catch {}
     pointers.set(e.pointerId, [e.clientX, e.clientY])
     if (pointers.size === 1) { downAt = performance.now(); moved = 0 }
     if (pointers.size === 2) {
@@ -103,7 +103,7 @@ function updateCamera(dt) {
   const ray = new T.Raycaster()
   el.addEventListener('pointerup', (e) => {
     if (!pointers.delete(e.pointerId)) return
-    if (pointers.size || performance.now() - downAt > 350 || moved > 14) return
+    if (pointers.size || performance.now() - downAt > 500 || moved > 14) return
     const nx = (e.clientX / innerWidth) * 2 - 1
     const ny = -(e.clientY / innerHeight) * 2 + 1
     ray.setFromCamera({ x: nx, y: ny }, camera)
@@ -113,6 +113,8 @@ function updateCamera(dt) {
       ? hits[0].point
       : ray.ray.intersectPlane(new T.Plane(new T.Vector3(0, 1, 0), 0), new T.Vector3())
     if (!pt) return
+    const pk = UI.getPlaceTarget()
+    if (pk) { tryPlaceAt(pk, pt.x, pt.z); return }
     if (UI.getPlantTarget()) { UI.tryPlantAt(pt.x, pt.z); return }
     const lim = world.radius * 1.2
     cam.tx = Math.max(-lim, Math.min(lim, pt.x))
@@ -169,16 +171,36 @@ function tickGrowth() {
   }
 }
 
-function addBuilding(kind) {
+function addBuilding(kind, pos) {
   // Kenney Fantasy Town Kit market stalls (CC0, asset library)
+  // pos: {x,z} chosen by the player, or true/undefined for legacy entrance spots
   const side = kind === 'shop' ? -1 : 1
-  const x = ENTRANCE.x + side * 10
-  const z = ENTRANCE.z - 12
+  const x = pos && pos.x !== undefined ? pos.x : ENTRANCE.x + side * 10
+  const z = pos && pos.x !== undefined ? pos.z : ENTRANCE.z - 12
+  state.buildings[kind] = { x, z }
   loadScaled(kind === 'shop' ? 'stallRed' : 'stallGreen', 3.2).then((g) => {
     g.position.set(x, groundHeight(x, z), z)
     g.rotation.y = Math.PI // face the trail
     scene.add(g)
   })
+}
+// facility placement: near the trail, inside the plot, clear of zones/nursery
+function tryPlaceAt(kind, x, z) {
+  const cost = kind === 'shop' ? 6000 : 15000
+  const ko = kind === 'shop' ? '매점을' : '카페를'
+  if (Math.hypot(x, z) > world.radius * 1.05) return UI.toast('수목원 안쪽에 놓아 주세요')
+  if (zoneAt(x, z, state.unlockedZones)) return UI.toast('구역 안에는 놓을 수 없습니다')
+  const nr = NURSERY.rect
+  if (x > nr.x0 - 4 && x < nr.x1 + 4 && z > nr.z0 - 4 && z < nr.z1 + 4)
+    return UI.toast('묘목장에는 놓을 수 없습니다')
+  if (!PATHS.trail.some(([tx, tz]) => Math.hypot(tx - x, tz - z) < 18))
+    return UI.toast('손님이 다니는 산책로 근처에 놓아 주세요')
+  if (state.money < cost) { UI.setPlaceMode(null); return UI.toast('자금이 부족합니다') }
+  state.money -= cost
+  addBuilding(kind, { x, z })
+  UI.setPlaceMode(null)
+  UI.toast(`${ko} 지었습니다`)
+  UI.rerenderIfOpen()
 }
 function addDonationBox(zoneId) {
   const z = ZONES.find((x) => x.id === zoneId)
@@ -295,8 +317,8 @@ async function boot() {
       const s = spec(n.spec)
       state.nursery.push({ slot: n.slot, spec: s, grade: n.grade, growth: n.growth, moist: n.moist })
     }
-    if (state.buildings.shop) addBuilding('shop')
-    if (state.buildings.cafe) addBuilding('cafe')
+    if (state.buildings.shop) addBuilding('shop', state.buildings.shop)
+    if (state.buildings.cafe) addBuilding('cafe', state.buildings.cafe)
     for (const [id, on] of Object.entries(state.donationBoxes)) if (on) addDonationBox(id)
     refreshNursery()
   }
@@ -413,10 +435,12 @@ function tickVisitorFlow(dt) {
   }
   visitors.update(dt)
   for (const v of visitors.drainFinished()) {
-    const spend = visitorSpend(grove.trees, v.visited)
+    const { spend, sat } = visitorVisit(grove.trees, v.visited)
     state.money += spend
     state.totalEarned += spend
     state.totalVisitors++
+    state.satAvg = state.satAvg == null ? sat : state.satAvg * 0.85 + sat * 0.15
+    state.reputation = Math.max(0, Math.min(100, state.reputation + (sat - 55) * 0.045))
   }
 }
 
