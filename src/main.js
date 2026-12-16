@@ -48,13 +48,25 @@ function updateCamera(dt) {
 {
   const el = renderer.domElement
   const pointers = new Map()
-  let downAt = 0, moved = 0, pinch0 = 0, dist0 = 0
+  let downAt = 0, moved = 0, pinch0 = 0, dist0 = 0, ang0 = 0, yaw0 = 0, cy0 = 0, pitch0 = 0
+  const clampCamTarget = () => {
+    const lim = world ? world.radius * 1.2 : 400
+    cam.tx = Math.max(-lim, Math.min(lim, cam.tx))
+    cam.tz = Math.max(-lim, Math.min(lim, cam.tz))
+  }
+  // touch scheme (map-standard): 1 finger pans, pinch zooms,
+  // two-finger twist rotates, two-finger vertical drag tilts
   el.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || pointers.size >= 2 || !world) return
+    el.setPointerCapture(e.pointerId)
     pointers.set(e.pointerId, [e.clientX, e.clientY])
-    downAt = performance.now(); moved = 0
+    if (pointers.size === 1) { downAt = performance.now(); moved = 0 }
     if (pointers.size === 2) {
+      moved = Math.max(15, moved)
       const [a, b] = [...pointers.values()]
       pinch0 = Math.hypot(a[0] - b[0], a[1] - b[1]); dist0 = cam.dist
+      ang0 = Math.atan2(b[1] - a[1], b[0] - a[0]); yaw0 = cam.yaw
+      cy0 = (a[1] + b[1]) / 2; pitch0 = cam.pitch
     }
   })
   el.addEventListener('pointermove', (e) => {
@@ -64,17 +76,33 @@ function updateCamera(dt) {
     if (pointers.size === 1) {
       const dx = e.clientX - prev[0], dy = e.clientY - prev[1]
       moved += Math.abs(dx) + Math.abs(dy)
-      cam.yaw -= dx * 0.006
-      cam.pitch = Math.max(0.25, Math.min(1.25, cam.pitch + dy * 0.004))
+      if (e.pointerType === 'mouse' && !e.shiftKey) {
+        cam.yaw -= dx * 0.006
+        cam.pitch = Math.max(0.25, Math.min(1.25, cam.pitch + dy * 0.004))
+        return
+      }
+      // world units per pixel at the target distance (fov 55° ≈ 1.04 factor)
+      const wpp = (cam.dist * 1.04) / el.clientHeight
+      cam.tx -= wpp * (dx * Math.cos(cam.yaw) + dy * Math.sin(cam.yaw))
+      cam.tz -= wpp * (-dx * Math.sin(cam.yaw) + dy * Math.cos(cam.yaw))
+      clampCamTarget()
     } else if (pointers.size === 2) {
       const [a, b] = [...pointers.values()]
       const d = Math.hypot(a[0] - b[0], a[1] - b[1])
       cam.dist = Math.max(18, Math.min(340, dist0 * (pinch0 / Math.max(1, d))))
+      cam.yaw = yaw0 - (Math.atan2(b[1] - a[1], b[0] - a[0]) - ang0)
+      cam.pitch = Math.max(0.25, Math.min(1.25, pitch0 + ((a[1] + b[1]) / 2 - cy0) * 0.004))
+      moved += 2
     }
   })
+  const cancelPointer = (e) => {
+    if (pointers.delete(e.pointerId)) moved = Math.max(15, moved)
+  }
+  el.addEventListener('pointercancel', cancelPointer)
+  el.addEventListener('lostpointercapture', cancelPointer)
   const ray = new T.Raycaster()
   el.addEventListener('pointerup', (e) => {
-    pointers.delete(e.pointerId)
+    if (!pointers.delete(e.pointerId)) return
     if (pointers.size || performance.now() - downAt > 350 || moved > 14) return
     const nx = (e.clientX / innerWidth) * 2 - 1
     const ny = -(e.clientY / innerHeight) * 2 + 1
