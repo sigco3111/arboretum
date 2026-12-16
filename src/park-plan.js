@@ -4,6 +4,7 @@ const themes = {
   B: [ ['가을빛이 필요해요', ['maple','rmaple','ash']], ['물가에 봄꽃을 더해요', ['cherry','apple']], ['연못가에 그늘을 더해요', ['birch','oak','gum']] ],
   C: [ ['사계절 푸른 전망을 만들어요', ['spruce','pine']], ['전망대에 가을빛을 더해요', ['ash','rmaple','maple']], ['정원에 꽃을 더해요', ['apple','cherry']] ],
 }
+export const NURSERY_STAGE_DAYS = 3.5
 export const treesInZone = (trees, id) => trees.filter(t => t.zoneId === id)
 export function zonePull(trees, id, season) {
   const local = treesInZone(trees, id).filter(t => !t.dead)
@@ -66,13 +67,12 @@ export function selectNurserySeed({ plan, orders, nursery, unlocked, money, seas
   for (const o of [...orders].sort((a,b) => a.daysLeft - b.daysLeft || b.grade - a.grade)) {
     const matchingStock = [...unassigned].filter(n => {
       if (n.spec.id !== o.specId) return false
-      const growthNeeded = Math.max(0, Math.floor(n.growth) + o.grade - n.grade - n.growth)
-      return n.grade >= o.grade || (n.growth + growthNeeded <= 2 && growthNeeded * 5 <= o.daysLeft)
-    }).sort((a,b) => a.grade - b.grade || a.growth - b.growth)
+      // Grades only rise at stage boundaries; a poor finished seedling can't improve.
+      return n.grade + 2 - Math.floor(n.growth) >= o.grade && (2 - n.growth) * NURSERY_STAGE_DAYS <= o.daysLeft
+    }).sort((a,b) => a.grade - b.grade || b.growth - a.growth)
     for (const n of matchingStock.slice(0, o.qty)) unassigned.delete(n)
     const matching = available.find(s => s.id === o.specId)
-    // Raising a new seed to grade 2 takes ten days, longer than a normal order.
-    if (matching && o.qty > matchingStock.length && o.daysLeft >= 5 * o.grade)
+    if (matching && o.qty > matchingStock.length && o.daysLeft >= 2 * NURSERY_STAGE_DAYS)
       return { spec: matching, reason: '주문에 필요' }
   }
   const seasonal = [['cherry','apple'], ['oak','birch','gum'], ['maple','rmaple','ash'], ['pine','spruce']][season]

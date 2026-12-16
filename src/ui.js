@@ -8,7 +8,7 @@ import { zonePull } from './park-plan.js'
 import { MAX_SAVE_BYTES } from './save-files.js'
 import {
   state, spec, zone, SEASONS, yearOf, dayOfSeason, GRADES, COMP_REWARDS,
-  plantSeed, sellSeedling, fulfillOrder, visitorCapacity, restoreForest, seasonOf,
+  plantSeed, sellSeedling, fulfillOrder, orderStock, orderPayout, visitorCapacity, restoreForest, seasonOf,
   waterSeedling, waterAll, plantAllBeds, sellReady, seedlingPrice, attendanceWeek,
 } from './sim.js'
 
@@ -302,7 +302,7 @@ function renderPlant(body) {
       <button class="btn ghost seed-action" data-grow="${s.id}">씨앗 ${won(seedCost)}</button>
       <button class="btn ghost seed-action" data-seed-all="${s.id}">빈 상자에 모두</button></div>`
   }).join('')
-  body.innerHTML=`${goalMarkup}<h3 class="nursery-heading">키우는 묘목 <span>${state.nursery.length} / ${ctx.beds.length}</span></h3>
+  body.innerHTML=`${goalMarkup}<p class="nursery-empty">판매하면 바로 수입을 얻고, 관람 구역에 다양한 수종을 심으면 손님이 늘어납니다.</p><h3 class="nursery-heading">키우는 묘목 <span>${state.nursery.length} / ${ctx.beds.length}</span></h3>
     <div class="nursery-list">${nurseryCards || '<p class="nursery-empty">아래에서 씨앗을 골라 묘목을 키워 보세요.</p>'}</div>
     <h3 class="nursery-heading">씨앗 주머니</h3><div class="cards">${seedCards}</div>`
   const unlock=$('nursery-unlock')
@@ -386,17 +386,17 @@ function renderMgmt(body) {
   const cap = visitorCapacity(ctx.grove.trees)
   const orderRows = state.orders.map((o, i) => {
     const s = spec(o.specId)
-    const have = state.nursery.filter((n) => n.spec.id === o.specId && n.grade >= o.grade).length
-    return `<div class="mrow"><h3>주문: ${s.ko} ${GRADES[o.grade]} × ${o.qty} <span class="val">${won(o.reward)}</span></h3>
-      <p>남은 기한 ${Math.ceil(o.daysLeft)}일 · 보유 ${have}/${o.qty}</p>
+    const stock = orderStock(o), have = stock.length
+    return `<div class="mrow"><h3>주문: ${s.ko} ${GRADES[o.grade]} × ${o.qty} <span class="val">${have >= o.qty ? '총 ' + won(orderPayout(o,stock)) : '보너스 ' + won(o.reward)}</span></h3>
+      <p>남은 기한 ${Math.ceil(o.daysLeft)}일 · 완성 ${have}/${o.qty}</p>
       <button class="btn" data-order="${i}" ${have >= o.qty ? '' : 'disabled'}>납품</button></div>`
   }).join('')
   const sellRows = state.nursery.length
     ? state.nursery.map((n, i) => {
-        const price = Math.round(n.spec.cost * 0.5 * [1, 1.8, 3.2][n.grade])
+        const price = seedlingPrice(n)
         return `<div class="mrow"><div class="rowline"><h3>${n.spec.ko} · ${GRADES[n.grade]}</h3>
           <span><button class="btn ghost" data-water="${i}" ${n.moist > 0.95 ? 'disabled' : ''}>물 주기</button>
-          <button class="btn ghost" data-sell="${i}">${won(price)}에 판매</button></span></div>
+          <button class="btn ghost" data-sell="${i}" ${n.growth < 2 ? 'disabled' : ''}>${n.growth < 2 ? '완성 후 판매' : won(price)+'에 판매'}</button></span></div>
           <p>수분 ${Math.round(n.moist * 100)}% · 성장 ${Math.round(n.growth / 2 * 100)}%</p>
           ${(() => { const issue=nurseryIssue(n,seasonOf(state.day),weatherAt(state.day).kind==='rain'); return issue ? `<p class="stress-note">${stressNames[issue]} · ${issue==='drought'?'물을 주세요.':'다른 수종을 섞어 심으면 회복합니다.'}</p>` : '' })()}</div>`
       }).join('')
@@ -406,7 +406,7 @@ function renderMgmt(body) {
       <p>선택한 일만 맡깁니다.</p>
       <div class="rowline" style="margin-top:6px"><span style="font:500 12.5px 'Noto Sans KR'">물 주기</span><button class="tgl ${state.auto.water ? 'on' : ''}" id="m-auto-water"><i></i></button></div>
       <div class="rowline" style="margin-top:6px"><span style="font:500 12.5px 'Noto Sans KR'">주문·수목원에 필요한 씨앗 심기</span><button class="tgl ${state.auto.plant ? 'on' : ''}" id="m-auto-plant"><i></i></button></div>
-      <div class="rowline" style="margin-top:6px"><span style="font:500 12.5px 'Noto Sans KR'">꽉 차면 최고급 묘목 판매</span><button class="tgl ${state.auto.sell ? 'on' : ''}" id="m-auto-sell"><i></i></button></div></div>
+      <div class="rowline" style="margin-top:6px"><span style="font:500 12.5px 'Noto Sans KR'">꽉 차면 여유 최고급 묘목 판매</span><button class="tgl ${state.auto.sell ? 'on' : ''}" id="m-auto-sell"><i></i></button></div></div>
 
     <div class="mrow" id="habitat-summary"><h3>서식지 관리</h3>
       <p>다람쥐는 여름과 가을의 조용한 참나무·소나무 숲에서 찾아보세요.</p>
@@ -420,7 +420,7 @@ function renderMgmt(body) {
     </div>
     <div class="mrow"><h3>입장료 <span class="val">${won(state.admission)}</span></h3>
       <input type="range" id="m-adm" min="0" max="5000" step="250" value="${state.admission}">
-      <p>예상 방문객 약 ${cap}명/일 — 비쌀수록 줄어듭니다. 평판과 수종 다양성이 손님을 부릅니다. 비와 눈에는 손님이 줄어듭니다.</p>
+      <p>동시 입장 한도 ${cap}명 · 입장할 때 요금을 받습니다. 관람 구역에 다양한 수종을 심으면 더 자주 찾아옵니다. 비·눈이나 높은 입장료에는 손님이 줄어듭니다.</p>
       <p>최근 방문객 만족도 ${state.satAvg == null ? '–' : Math.round(state.satAvg) + '%'} — 만족한 손님이 평판을 올리고 더 많이 씁니다.</p></div>
 
     <div class="mrow"><h3>하늘 정원(C) 프리미엄 티켓 <span class="val">${won(state.premiumTicket)}</span></h3>
@@ -507,6 +507,7 @@ function renderMgmt(body) {
     const n = state.nursery[Number(b.dataset.sell)]
     if (!n) return
     const p = sellSeedling(n)
+    if (!p) return
     toast(`${n.spec.ko} 묘목 판매 +${won(p)}`)
     ctx.actions.refreshNursery(); ctx.actions.save(); rerenderIfOpen()
   })

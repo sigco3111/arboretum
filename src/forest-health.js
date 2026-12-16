@@ -10,7 +10,7 @@ export function tickForestHealth(state, trees, day, events) {
   state.lastEcologyDay = d
   const season = Math.floor(d/10)%4, weather = weatherAt(d).kind
   const stands = state.unlockedZones.map(id => [id, trees.filter(t => t.zoneId === id && !t.dead)])
-  const fireZones = stands.filter(([id, stand]) => stand.length && (!getHealth(state, id).issue || getHealth(state, id).score + 5 >= 93))
+  const fireZones = stands.filter(([id, stand]) => stand.length >= 2 && (!getHealth(state, id).issue || getHealth(state, id).score + 5 >= 93))
   const fireZone = d >= 50 && season === 1 && weather === 'clear' && d % 19 === 0 && fireZones.length
     ? fireZones[Math.floor(d / 40) % fireZones.length][0] : null
   for (const [id, stand] of stands) {
@@ -31,7 +31,7 @@ export function tickForestHealth(state, trees, day, events) {
       if (issue === 'fire') {
         // One tree suffers severe damage. The rest recover with the stand.
         injured = stand.find(t => t.risk) || stand[Math.floor(d / 19) % stand.length]
-        injured.vitality = Math.max(1, Math.min(36, treeVitality(injured)))
+        injured.vitality = Math.max(1, Math.min(48, treeVitality(injured)))
         if (!injured.risk) events?.push({ type: 'risk', rec: injured })
         injured.risk = true
       }
@@ -76,7 +76,7 @@ export function careTree(state, rec) {
   const today = Math.floor(state.day)
   if (!rec || !rec.risk || rec.dead || rec.careDay === today) return false
   rec.careDay = today
-  healTree(rec, 30)
+  healTree(rec, 50)
   return true
 }
 export function nurseryStress(state, nursery) {
@@ -88,7 +88,7 @@ export function nurseryStress(state, nursery) {
 export function updateNurseryStress(n, dt, {season,rain,counts}) {
   const mono = counts.get(n.spec.id)>=3
   n.pest = Math.max(0, Math.min(1,(n.pest||0)+dt*(mono && season<=1 ? .12 : -.28)))
-  n.moist = Math.max(0,Math.min(1,n.moist - dt*.55 + (rain ? dt*.38 : 0)))
+  n.moist = Math.max(0,Math.min(1,n.moist - dt*.24 + (rain ? dt*.16 : 0)))
   return nurseryIssue(n, season, rain)
 }
 export function nurseryIssue(n, season, rain) {

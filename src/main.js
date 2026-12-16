@@ -5,7 +5,7 @@ import { getHealth, nurseryIssue, careTree } from './forest-health.js'
 import { createSeasonParticles } from './season-particles.js'
 import { PILOT_ZONE, BUTTERFLY, CROW, wildlifeName, butterflyHabitat, crowHabitat, habitatStatus, seasonalHabitat, SQUIRREL, squirrelHabitat } from './ecology-rules.js'
 import { createEcologyView, createHabitatView } from './ecology-view.js'
-import { weatherAt, weatherAttendance, recentRain } from './weather.js'
+import { weatherAt, recentRain } from './weather.js'
 import { buildWeatherView } from './weather-view.js'
 // 수목원 v0.1 — bootstrap, camera, loop.
 import * as T from 'three'
@@ -13,7 +13,7 @@ import { SPECIES, Grove, buildModel, STAGE_DAYS, applySeasonTo, seasonEntries, a
 import { buildWorld, zoneAt, ZONES, NURSERY, PATHS, ENTRANCE, tintGround, PLOT } from './world.js'
 import { groundHeight } from './world-forest.js'
 import {
-  state, spec, zone, seasonOf, seasonBlend, tick, autoTick, visitorCapacity, visitorVisit, zoneAppeal,
+  state, spec, zone, seasonOf, seasonBlend, tick, autoTick, visitorCapacity, visitorVisit, visitorInterval, collectAdmission, zoneAppeal,
   applySave, DAY_SECONDS, takeSeedling, plantSeed, checkCompRewards, recordWildlife, noteAttendance,
 } from './sim.js'
 import { VisitorSystem } from './visitors.js'
@@ -586,8 +586,9 @@ function startFollow(view, advance = false) {
 }
 
 // ---------- visitors ----------
-let spawnTimer = 0
+let spawnTimer = 0, spawnPending = false, lastAdmission
 function spawnVisitor() {
+  const price = state.admission
   const open = ZONES.filter((z) => state.unlockedZones.includes(z.id) && !state.quietZones[z.id])
   const pick=(zones)=>{
     const weighted=zones.map(z=>zonePull(grove.trees,z.id,seasonOf(state.day)))
@@ -599,16 +600,23 @@ function spawnVisitor() {
     const other = open.filter((z) => z !== picks[0])
     picks.push(pick(other))
   }
-  visitors.spawn(picks).then(v=>{ if (v) noteAttendance('arrivals',1) })
+  return visitors.spawn(picks).then(v => { if (v) collectAdmission(price) })
 }
 function tickVisitorFlow(dt, weather) {
-  spawnTimer -= dt
   const cap = visitorCapacity(grove.trees, weather.kind)
   const dayFrac = state.day % 1
   const open = dayFrac > 0.15 && dayFrac < 0.85
-  if (open && state.speed > 0 && visitors.list.length < cap && spawnTimer <= 0) {
-    spawnVisitor()
-    spawnTimer = (2.5 + Math.random() * 3) / (weatherAttendance(weather.kind)*Math.min(1.7,1+Math.max(0,cap-4)*.07))
+  if (lastAdmission !== state.admission) {
+    lastAdmission = state.admission
+    spawnTimer = visitorInterval(cap, weather.kind, 0) * .5
+  }
+  if (open && state.speed > 0) {
+    spawnTimer -= dt
+    if (!spawnPending && visitors.list.length < cap && spawnTimer <= 0) {
+      spawnPending = true
+      spawnVisitor().finally(() => { spawnPending = false })
+      spawnTimer = visitorInterval(cap, weather.kind)
+    }
   }
   visitors.update(dt)
   if (follow.target?.done) stopFollow('departed')

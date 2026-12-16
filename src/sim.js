@@ -1,4 +1,4 @@
-import { selectNurserySeed, zonePull } from './park-plan.js'
+import { NURSERY_STAGE_DAYS, selectNurserySeed, zonePull } from './park-plan.js'
 import { careForest, getHealth, nurseryStress, tickForestHealth, updateNurseryStress } from './forest-health.js'
 import { weatherAt, weatherAttendance } from './weather.js'
 // Game state, time, seasons, nursery, economy, visitors, automation, save.
@@ -95,7 +95,7 @@ export function plantSeed(slotIdx, specId) {
 
 export const seedlingPrice = (n, viaOrder = false) => Math.round(n.spec.cost * 0.5 * GRADE_MULT[n.grade] * (viaOrder ? 1.25 : 1))
 export function sellSeedling(n, viaOrder = false) {
-  if (!state.nursery.includes(n)) return 0
+  if (!state.nursery.includes(n) || n.growth < 2) return 0
   const price = seedlingPrice(n, viaOrder)
   state.money += price
   state.totalEarned += price
@@ -116,7 +116,7 @@ function tickNursery(dtDays, events) {
   for (const n of [...state.nursery]) {
     const stress = updateNurseryStress(n, dtDays, setting)
     const wasStage = Math.floor(n.growth)
-    n.growth = Math.min(2, n.growth + dtDays / 5 * (stress ? 0.4 : 1))
+    n.growth = Math.min(2, n.growth + dtDays / NURSERY_STAGE_DAYS * (stress ? 0.55 : 1))
     const nowStage = Math.floor(n.growth)
     if (nowStage > wasStage && n.grade < 2 && !stress) {
       n.grade++
@@ -135,8 +135,8 @@ export function newOrder(day) {
   const s = pool[Math.floor(Math.random() * pool.length)]
   const grade = Math.min(2, Math.floor(day / 30) + (Math.random() < 0.35 ? 1 : 0))
   const qty = 1 + Math.floor(Math.random() * 2)
-  const reward = Math.round(s.cost * 0.5 * GRADE_MULT[grade] * 1.25 * qty * 1.4)
-  return { id: state.nextOrderId++, specId: s.id, grade, qty, daysLeft: 6, reward }
+  const reward = Math.round(s.cost * 0.5 * GRADE_MULT[grade] * qty * 0.25)
+  return { id: state.nextOrderId++, specId: s.id, grade, qty, daysLeft: 11, reward }
 }
 
 function tickOrders(dtDays, events) {
@@ -149,16 +149,20 @@ function tickOrders(dtDays, events) {
   }
 }
 
+export const orderStock = (o) => state.nursery.filter(n => n.growth >= 2 && n.spec.id === o.specId && n.grade >= o.grade).sort((a,b) => a.grade-b.grade)
+export const orderPayout = (o, stock = orderStock(o)) => o.reward + stock.slice(0,o.qty).reduce((sum,n)=>sum+seedlingPrice(n,true),0)
 export function fulfillOrder(o) {
-  const matches = state.nursery.filter((n) => n.spec.id === o.specId && n.grade >= o.grade)
+  if (!state.orders.includes(o) || o.daysLeft <= 0) return 0
+  const matches = orderStock(o)
   if (matches.length < o.qty) return 0
-  for (let i = 0; i < o.qty; i++) sellSeedling(matches[i], true)
+  let total = o.reward
+  for (let i = 0; i < o.qty; i++) total += sellSeedling(matches[i], true)
   state.money += o.reward
   state.totalEarned += o.reward
   state.stats.ordersDone++
   state.reputation = Math.min(100, state.reputation + 2)
   state.orders.splice(state.orders.indexOf(o), 1)
-  return o.reward
+  return total
 }
 
 // ---------- visitors ----------
@@ -169,14 +173,28 @@ export function zoneAppeal(zoneId, trees) {
   return a
 }
 
+function publicPlantings(trees) {
+  return trees.filter(t => !t.dead && state.unlockedZones.includes(t.zoneId) && !state.quietZones[t.zoneId])
+}
+const ticketDemand = () => Math.exp(-(state.admission - 1000) / (state.admission > 1000 ? 1600 : 3500))
 export function visitorCapacity(trees, weather = weatherAt(state.day).kind) {
-  const div = new Set(trees.filter((t) => !t.dead).map((t) => t.spec.id)).size
-  let cap = 4 + div * 1.5 + state.reputation * 0.25
-  cap += state.unlockedZones.filter(id=>!state.quietZones[id]).reduce((total,id)=>total+(zonePull(trees,id,seasonOf(state.day))-1)*2,0)
-  cap *= Math.max(0.25, 1 - (state.admission - 800) / 4000)
-  if (state.buildings.shop) cap *= 1.15
-  if (state.buildings.cafe) cap *= 1.2
-  return Math.max(1, Math.floor(cap * weatherAttendance(weather)))
+  const view = publicPlantings(trees)
+  const diversity = new Set(view.map(t => t.spec.id)).size
+  const pull = state.unlockedZones.filter(id=>!state.quietZones[id]).reduce((total,id)=>total+(zonePull(view,id,seasonOf(state.day))-1),0)
+  const appeal = (1.6 + diversity * 1.05 + pull * 1.9 + (diversity ? state.reputation * .085 : 0))
+    * (state.buildings.shop ? 1.12 : 1) * (state.buildings.cafe ? 1.16 : 1)
+  return Math.min(18, Math.max(1, Math.floor(appeal * ticketDemand() * weatherAttendance(weather))))
+}
+// Keep a small trail-only income to recover from low funds; public planting
+// improves both arrival pace and how many people can be in the park at once.
+export function visitorInterval(cap, weather, roll = Math.random()) {
+  return (18 + roll * 8) / ((1 + (cap - 1) * .30) * weatherAttendance(weather) * Math.min(1.3, ticketDemand()))
+}
+export function collectAdmission(price) {
+  noteAttendance('arrivals', 1)
+  noteAttendance('gate', price)
+  state.money += price
+  state.totalEarned += price
 }
 
 export function noteAttendance(key, value) {
@@ -209,7 +227,7 @@ export function visitorVisit(trees, visitedZoneIds, weather = weatherAt(state.da
   if (state.buildings.cafe) sat += 6
   sat = Math.max(0, Math.min(100, sat + (Math.random() * 14 - 7)))
 
-  let spend = state.admission
+  let spend = 0
   for (const id of visitedZoneIds) {
     if (zone(id).premium) spend += state.premiumTicket
     if (state.donationBoxes[id] && sat > 55)
@@ -220,7 +238,7 @@ export function visitorVisit(trees, visitedZoneIds, weather = weatherAt(state.da
   const rainy = weather === 'rain'
   if (state.buildings.cafe && Math.random() < (rainy ? 0.54 : 0.3) + sat / 200)
     spend += Math.round((900 + sat * 5) * (rainy ? 1.16 : 1))
-  return { spend, sat, gate: state.admission + visitedZoneIds.filter(id=>zone(id).premium).length*state.premiumTicket }
+  return { spend, sat, gate: visitedZoneIds.filter(id=>zone(id).premium).length*state.premiumTicket }
 }
 
 // ---------- main tick (dtDays fractional game days) ----------
@@ -231,7 +249,7 @@ export function tick(dtDays, trees) {
   tickNursery(dtDays, events)
   tickOrders(dtDays, events)
   // order board refills slowly
-  if (state.orders.length < 2 && Math.random() < dtDays * 0.25) {
+  if (state.orders.length < 2 && Math.random() < dtDays * 0.32) {
     const o = newOrder(state.day)
     state.orders.push(o)
     events.push({ type: 'order', o })
@@ -276,16 +294,17 @@ export function sellReady() {
 
 // ---------- automation (위임) ----------
 let nextAutoPlantDay = -1
+export function resetAutoPlantClock() { nextAutoPlantDay = -1 }
 export function autoTick(currentPlan, nurseryBeds) {
   if (!state.auto?.on) return []
   const did = []
   // water dry seedlings
   if (state.auto.water) for (const n of state.nursery) if (n.moist < 0.3) n.moist = 1
   // Reassess every two simulated seconds, not on every rendered frame.
-  if (state.auto.plant && state.money > 4000 && state.nursery.length < nurseryBeds.length && state.day >= nextAutoPlantDay) {
+  if (state.auto.plant && state.money >= 1000 && state.nursery.length < nurseryBeds.length && state.day >= nextAutoPlantDay) {
     nextAutoPlantDay = state.day + 2 / DAY_SECONDS
     const pick = selectNurserySeed({ plan: currentPlan(), orders: state.orders, nursery: state.nursery,
-      unlocked: SPECIES.filter(s => state.unlockedSpecies.includes(s.id)), money: state.money, season: seasonOf(state.day) })
+      unlocked: SPECIES.filter(s => state.unlockedSpecies.includes(s.id)), money: state.money - 650, season: seasonOf(state.day) })
     if (pick) {
       const slot = nurseryBeds.findIndex((_, i) => !state.nursery.some(n => n.slot === i))
       if (slot >= 0 && plantSeed(slot, pick.spec.id))
@@ -295,8 +314,9 @@ export function autoTick(currentPlan, nurseryBeds) {
   // sell 최고급 overflow when beds full and no matching order
   const full = state.nursery.length >= nurseryBeds.length
   if (state.auto.sell && full) {
+    const plan = currentPlan()
     const sellable = state.nursery.find(
-      (n) => n.grade === 2 && !state.orders.some((o) => o.specId === n.spec.id && o.grade <= n.grade),
+      (n) => n.growth >= 2 && n.grade === 2 && !plan.some(p => p.site && p.suggested === n.spec.id) && !state.orders.some((o) => o.specId === n.spec.id && o.grade <= n.grade),
     )
     if (sellable) {
       const p = sellSeedling(sellable)
@@ -322,6 +342,7 @@ export function snapshot(grove) {
   return data
 }
 export function applySave(data) {
+  resetAutoPlantClock()
   const { trees, nursery, ...rest } = data
   for (const key of Object.keys(state)) {
     if (key !== 'visitors' && Object.hasOwn(rest, key)) state[key] = rest[key]
