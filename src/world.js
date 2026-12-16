@@ -110,6 +110,9 @@ export function buildWorld(scene, renderer) {
   }
 
   // entrance: Kenney Coaster Kit park-entrance arch (CC0) with the 樹木園 board hung on it
+  const entranceCover = new T.Group()
+  entranceCover.name = 'Entrance arch and sign'
+  group.add(entranceCover)
   const gateH = WF.groundHeight(ENTRANCE.x, ENTRANCE.z)
   loadScaled('park-entrance', 7.2).then((g) => {
     // the kit's blank flag slabs on the gate tops read as defects on a calm
@@ -158,7 +161,7 @@ export function buildWorld(scene, renderer) {
       }
     })
     g.position.set(ENTRANCE.x, gateH, ENTRANCE.z)
-    group.add(g)
+    entranceCover.add(g)
   })
   const signCv = document.createElement('canvas')
   signCv.width = 512; signCv.height = 128
@@ -177,7 +180,7 @@ export function buildWorld(scene, renderer) {
       .map((m, i) => m || new T.MeshLambertMaterial({ color: '#e8e0c8' })),
   )
   sign.position.set(ENTRANCE.x, gateH + 4.6, ENTRANCE.z + 0.4)
-  group.add(sign)
+  entranceCover.add(sign)
 
   // fountain feature beside the entrance plaza (Tiny Treats Pretty Park, CC0)
   loadScaled('fountain.gltf', 2.6).then((g) => {
@@ -286,7 +289,7 @@ export function buildWorld(scene, renderer) {
   scene.fog = new T.Fog(0xd5e4eb, r * 0.8, r * 3.4)
 
   return {
-    group, zoneMeshes, beds, forest, grass, site: plan.site, radius: r,
+    group, zoneMeshes, beds, forest, grass, entranceCover, site: plan.site, radius: r,
     bgModels: models.filter(Boolean),
     bgModelIds: modelIds,
     updateGrass: (camera, t, wind) => grass.update(camera, t, wind),

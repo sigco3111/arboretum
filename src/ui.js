@@ -45,12 +45,13 @@ export function initUI(context) {
     }
   document.querySelectorAll('#speed button').forEach(b => b.classList.toggle('on', Number(b.dataset.s) === state.speed))
   initSaveUI()
+  initVisitorUI()
   $('nav-plant').onclick = () => toggleSheet('plant')
   $('nav-comp').onclick = () => toggleSheet('comp')
   $('nav-mgmt').onclick = () => toggleSheet('mgmt')
   $('nav-park').onclick = () => toggleSheet('park')
   $('sheet-close').onclick = closeSheet
-  document.addEventListener('keydown',e=>{ if (e.key==='Escape' && openKind && !$('save-confirm').open) closeSheet() })
+  document.addEventListener('keydown',e=>{ if (e.key!=='Escape' || $('save-confirm').open) return; if (openKind) closeSheet(); else ctx.actions.stopFollow() })
   $('sheet-wrap').onclick = (e) => { if (e.target.id === 'sheet-wrap') closeSheet() }
   $('save-status').onclick = () => toggleSheet('save')
   $('plant-cancel').onclick = () => setPlaceMode(null)
@@ -82,6 +83,28 @@ function renderSheet() {
   else if (openKind === 'park') renderPark(body)
   else if (openKind === 'save') renderSave(body)
   else renderMgmt(body)
+}
+
+// ---------- visitor camera controls ----------
+let followKey = ''
+function initVisitorUI() {
+  $('follow-button').onclick = () => ctx.actions.startFollow('third')
+  $('follow-first').onclick = () => ctx.actions.startFollow('first')
+  $('follow-third').onclick = () => ctx.actions.startFollow('third')
+  $('follow-next').onclick = () => ctx.actions.startFollow(undefined, true)
+  $('follow-stop').onclick = () => ctx.actions.stopFollow()
+}
+export function showVisitorFollow(view) {
+  const key = view ? `${view.id}|${view.mode}|${view.canAdvance}` : ''
+  if (key === followKey) return
+  followKey = key
+  $('follow-button').hidden = !!view
+  $('follow-controls').hidden = !view
+  if (!view) return
+  $('follow-name').textContent = `방문객 ${view.id}번 따라가는 중`
+  $('follow-first').setAttribute('aria-pressed', String(view.mode === 'first'))
+  $('follow-third').setAttribute('aria-pressed', String(view.mode === 'third'))
+  $('follow-next').disabled = !view.canAdvance
 }
 
 // ---------- save sheet ----------
@@ -307,7 +330,7 @@ const PLACE_LABEL = { shop: '매점을 놓을 자리를 누르세요 (산책로 
 export function setPlaceMode(kind) {
   placeTarget = kind
   const b = $('plant-banner')
-  if (kind) { ctx.actions.clearSitePreview(); $('plant-label').textContent = PLACE_LABEL[kind]; b.classList.add('on') }
+  if (kind) { ctx.actions.stopFollow(); ctx.actions.clearSitePreview(); $('plant-label').textContent = PLACE_LABEL[kind]; b.classList.add('on') }
   else b.classList.remove('on')
 }
 export function getPlaceTarget() { return placeTarget }
@@ -366,7 +389,7 @@ function renderMgmt(body) {
     <div class="mrow"><div class="rowline"><h3>자동 위임</h3><button class="tgl ${state.auto.on ? 'on' : ''}" id="m-auto"><i></i></button></div>
       <p>선택한 일만 맡깁니다.</p>
       <div class="rowline" style="margin-top:6px"><span style="font:500 12.5px 'Noto Sans KR'">물 주기</span><button class="tgl ${state.auto.water ? 'on' : ''}" id="m-auto-water"><i></i></button></div>
-      <div class="rowline" style="margin-top:6px"><span style="font:500 12.5px 'Noto Sans KR'">여유 자금으로 씨앗 심기</span><button class="tgl ${state.auto.plant ? 'on' : ''}" id="m-auto-plant"><i></i></button></div>
+      <div class="rowline" style="margin-top:6px"><span style="font:500 12.5px 'Noto Sans KR'">주문·수목원에 필요한 씨앗 심기</span><button class="tgl ${state.auto.plant ? 'on' : ''}" id="m-auto-plant"><i></i></button></div>
       <div class="rowline" style="margin-top:6px"><span style="font:500 12.5px 'Noto Sans KR'">꽉 차면 최고급 묘목 판매</span><button class="tgl ${state.auto.sell ? 'on' : ''}" id="m-auto-sell"><i></i></button></div></div>
 
     <div class="mrow" id="habitat-summary"><h3>서식지 관리</h3>

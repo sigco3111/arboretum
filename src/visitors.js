@@ -39,6 +39,7 @@ export class VisitorSystem {
     this.entrance = entrance
     this.benches = benches // zoneId -> [{x, z, yaw}]
     this.list = []
+    this.nextId = 1
     this.finishedQueue = []
     this.reactions = [] // {v, zoneId} drained by the game loop
   }
@@ -61,7 +62,9 @@ export class VisitorSystem {
       return null
     }
     const [ex, ez] = this.trail[0]
-    g.position.set(ex + (Math.random() * 3 - 1.5), 0, ez)
+    const [nx, nz] = this.trail[1] || [ex, ez - 1]
+    g.position.set(ex + (Math.random() * 3 - 1.5), groundHeight(ex, ez), ez)
+    g.rotation.y = Math.atan2(nx - ex, nz - ez)
     if (this.disposed) return
     this.scene.add(g)
     const zoneTargets = [...targetZones]
@@ -93,7 +96,7 @@ export class VisitorSystem {
     }
     for (let i = this.trail.length - 2; i >= 0; i--) pts.push(this.trail[i])
     const v = {
-      mesh: g, mixer, actions, current: actions.walk, plan: pts, speed: 4.5 + Math.random() * 2,
+      id: this.nextId++, mesh: g, mixer, actions, current: actions.walk, plan: pts, speed: 4.5 + Math.random() * 2,
       visited: [], dwell: 0, done: false, bobPhase: Math.random() * 6, sitting: null, reacting: 0,
     }
     this.list.push(v)

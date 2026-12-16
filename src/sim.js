@@ -1,4 +1,4 @@
-import { zonePull } from './park-plan.js'
+import { selectNurserySeed, zonePull } from './park-plan.js'
 import { careForest, getHealth, nurseryStress, tickForestHealth, updateNurseryStress } from './forest-health.js'
 import { weatherAt, weatherAttendance } from './weather.js'
 // Game state, time, seasons, nursery, economy, visitors, automation, save.
@@ -275,21 +275,21 @@ export function sellReady() {
 }
 
 // ---------- automation (위임) ----------
-export function autoTick(groveApi, nurseryBeds) {
+let nextAutoPlantDay = -1
+export function autoTick(currentPlan, nurseryBeds) {
   if (!state.auto?.on) return []
   const did = []
   // water dry seedlings
   if (state.auto.water) for (const n of state.nursery) if (n.moist < 0.3) n.moist = 1
-  // plant seeds in free beds when flush
-  if (state.auto.plant && state.money > 4000) {
-    for (let i = 0; i < nurseryBeds.length; i++) {
-      if (state.nursery.some((n) => n.slot === i)) continue
-      const undisc = SPECIES.filter((s) => state.unlockedSpecies.includes(s.id))
-      const pick = undisc[Math.floor(Math.random() * undisc.length)]
-      if (plantSeed(i, pick.id)) {
-        did.push(`묘목장에 ${pick.ko} 씨앗을 심었습니다`)
-        break
-      }
+  // Reassess every two simulated seconds, not on every rendered frame.
+  if (state.auto.plant && state.money > 4000 && state.nursery.length < nurseryBeds.length && state.day >= nextAutoPlantDay) {
+    nextAutoPlantDay = state.day + 2 / DAY_SECONDS
+    const pick = selectNurserySeed({ plan: currentPlan(), orders: state.orders, nursery: state.nursery,
+      unlocked: SPECIES.filter(s => state.unlockedSpecies.includes(s.id)), money: state.money, season: seasonOf(state.day) })
+    if (pick) {
+      const slot = nurseryBeds.findIndex((_, i) => !state.nursery.some(n => n.slot === i))
+      if (slot >= 0 && plantSeed(slot, pick.spec.id))
+        did.push(`${pick.spec.ko} 씨앗 심기 · ${pick.zone ? pick.zone.ko + '에 필요' : pick.reason}`)
     }
   }
   // sell 최고급 overflow when beds full and no matching order

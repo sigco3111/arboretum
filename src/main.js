@@ -1,5 +1,6 @@
 import { parkPlan, selectTransplant, zonePull } from './park-plan.js'
 import { createParkMarker } from './park-marker.js'
+import { createVisitorCamera } from './visitor-camera.js'
 import { getHealth, nurseryIssue } from './forest-health.js'
 import { createSeasonParticles } from './season-particles.js'
 import { PILOT_ZONE, BUTTERFLY, CROW, wildlifeName, butterflyHabitat, crowHabitat, habitatStatus, seasonalHabitat, SQUIRREL, squirrelHabitat } from './ecology-rules.js'
@@ -36,6 +37,7 @@ renderer.shadowMap.type = T.PCFShadowMap
 document.getElementById('scene').appendChild(renderer.domElement)
 const scene = new T.Scene()
 const camera = new T.PerspectiveCamera(55, innerWidth / innerHeight, 0.5, 2000)
+const follow = createVisitorCamera(camera)
 const weatherView = buildWeatherView(scene)
 const WHITE_GROUND = new T.Color(1, 1, 1)
 const habitatView = createHabitatView(scene)
@@ -70,7 +72,7 @@ function updateCamera(dt) {
   // touch scheme (map-standard): 1 finger pans, pinch zooms,
   // two-finger twist rotates, two-finger vertical drag tilts
   el.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || pointers.size >= 2 || !world) return
+    if (e.button !== 0 || pointers.size >= 2 || !world || follow.target) return
     try { el.setPointerCapture(e.pointerId) } catch {}
     pointers.set(e.pointerId, [e.clientX, e.clientY])
     if (pointers.size === 1) { downAt = performance.now(); moved = 0 }
@@ -133,7 +135,7 @@ function updateCamera(dt) {
     cam.tz = Math.max(-lim, Math.min(lim, pt.z))
   })
   el.addEventListener('wheel', (e) => {
-    cam.dist = Math.max(18, Math.min(340, cam.dist + e.deltaY * 0.12))
+    if (!follow.target) cam.dist = Math.max(18, Math.min(340, cam.dist + e.deltaY * 0.12))
   }, { passive: true })
 }
 
@@ -258,6 +260,7 @@ function currentPlan() {
   return planCache
 }
 function focusPark(x,z) {
+  stopFollow()
   cam.tx=x; cam.tz=z; cam.dist=innerWidth<600 ? 35 : 26; cam.pitch=.59
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) { cam.fx=x; cam.fz=z }
 }
@@ -395,6 +398,8 @@ async function boot() {
       addDonationBox,
       unlockZone: () => {},
       save: autosave,
+      startFollow,
+      stopFollow,
       saveFiles: TEST ? null : {
         download: () => downloadSave(grove),
         parse: text => parseSaveFile(text, world.beds.length, world.radius),
@@ -468,7 +473,10 @@ async function boot() {
   if (SHEET) setTimeout(() => {
     ({ plant: document.getElementById('nav-plant'), comp: document.getElementById('nav-comp'), mgmt: document.getElementById('nav-mgmt'), park: document.getElementById('nav-park') })[SHEET]?.click()
   }, 800)
-  if (TEST) UI.showSaveStatus('test')
+  if (TEST) {
+    UI.showSaveStatus('test')
+    for (const b of document.querySelectorAll('#speed button')) b.classList.toggle('on', Number(b.dataset.s) === state.speed)
+  }
   else {
     autosave()
     setInterval(autosave, 15_000)
@@ -508,6 +516,25 @@ function testScenario() {
   for (let k = 0; k < 8; k++) spawnVisitor()
 }
 
+function stopFollow(reason) {
+  if (!follow.target) return
+  follow.stop()
+  UI.showVisitorFollow(null)
+  if (reason === 'departed') UI.toast('따라가던 방문객이 관람을 마쳤습니다. 지도 시점으로 돌아왔어요.')
+}
+function startFollow(view, advance = false) {
+  const active = visitors.list.filter(v => !v.done)
+  if (!active.length) {
+    UI.toast(state.speed === 0 ? '방문객이 없어요. 시간 배속을 켜고 조금 기다려 보세요.' : '방문객이 도착하면 따라갈 수 있어요.')
+    return
+  }
+  const i = active.indexOf(follow.target)
+  const target = active[i === -1 ? 0 : (i + (advance ? 1 : 0)) % active.length]
+  UI.setPlaceMode(null)
+  follow.start(target, view)
+  UI.showVisitorFollow({ mode: follow.mode, id: target.id, canAdvance: active.length > 1 })
+}
+
 // ---------- visitors ----------
 let spawnTimer = 0
 function spawnVisitor() {
@@ -534,6 +561,8 @@ function tickVisitorFlow(dt, weather) {
     spawnTimer = (2.5 + Math.random() * 3) / (weatherAttendance(weather.kind)*Math.min(1.7,1+Math.max(0,cap-4)*.07))
   }
   visitors.update(dt)
+  if (follow.target?.done) stopFollow('departed')
+  else if (follow.target) UI.showVisitorFollow({ mode: follow.mode, id: follow.target.id, canAdvance: visitors.list.length > 1 })
   for (const v of visitors.drainFinished()) {
     const { spend, sat, gate } = visitorVisit(grove.trees, v.visited, weather.kind)
     noteAttendance('gate',gate)
@@ -580,10 +609,10 @@ function loop() {
     tickGrowth()
     for (const r of checkCompRewards())
       UI.toast(`도감 ${r.label} 보상 +${r.money.toLocaleString()}원${r.rep ? ` · 평판 +${r.rep}` : ''}${r.title ? ` · 칭호 '${r.title}'` : ''}`)
-    const did = autoTick(null, world.beds)
+    const did = autoTick(currentPlan, world.beds)
     if (events.length || did.length) UI.rerenderNursery()
     for (const d of did) UI.toast('[위임] ' + d)
-    if (did.length) refreshNursery()
+    if (did.length) { refreshNursery(); autosave() }
     refreshNursery()
   }
   const weather = weatherAt(state.day)
@@ -633,13 +662,14 @@ function loop() {
   world.forest.updateLOD?.(camera)
   world.updateGrass(camera, windT, gust)
 
-  if (PARAMS.get('focus') === 'visitor' && visitors.list.length) {
+  if (!follow.target && PARAMS.get('focus') === 'visitor' && visitors.list.length) {
     const v = visitors.list[Math.floor(visitors.list.length / 2)].mesh.position
     cam.tx = cam.fx = v.x; cam.tz = cam.fz = v.z
     cam.dist = Number(PARAMS.get('dist') || 8); cam.pitch = 0.32
   }
 
-  updateCamera(dt)
+  if (follow.target) follow.update(dt)
+  else updateCamera(dt)
   marker.update(now)
   UI.refreshDashboard(now)
   const wetHabitat = recentRain(state.day)
@@ -662,16 +692,22 @@ function loop() {
     }
     habitatView(Object.fromEntries(state.unlockedZones.map(id => [id, habitatStatus(grove.trees,id,state.quietZones[id],wetHabitat)])), weather.kind, groundHeight)
   }
-  seasonParticles(k, grove.trees, cam.fx, cam.fz, sdt)
+  const focus = follow.target ? follow.target.mesh.position : { x:cam.fx, z:cam.fz }
+  seasonParticles(k, grove.trees, focus.x, focus.z, sdt)
   ecology.update({
     ...seasonalHabitat(grove.trees,k,state.day,weather),
     [SQUIRREL]: squirrelHabitat(grove.trees,k,state.quietZones,weather.kind),
     [BUTTERFLY]: butterflyHabitat(grove.trees, k, weather.kind),
     [CROW]: crowHabitat(grove.trees, state.unlockedZones, state.quietZones, weather.kind, wetHabitat),
   }, sdt)
-  weatherView(weather, dt, cam.fx, cam.fz, groundHeight(cam.fx, cam.fz))
+  weatherView(weather, dt, focus.x, focus.z, groundHeight(focus.x, focus.z))
   UI.updateHUD(grove, visitors.list.length, weather)
-  renderer.render(scene, camera)
+  // The gate is a cutaway while its geometry would cover the visitor camera.
+  world.entranceCover.visible = !follow.target || Math.hypot(focus.x - ENTRANCE.x, focus.z - ENTRANCE.z) > 10
+  const firstPerson = follow.mode === 'first' ? follow.target?.mesh : null
+  if (firstPerson) firstPerson.visible = false
+  try { renderer.render(scene, camera) }
+  finally { if (firstPerson) firstPerson.visible = true }
 
   if (STATS) {
     const el = document.getElementById('err')

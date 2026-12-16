@@ -51,3 +51,40 @@ export function selectTransplant(plan, specId) {
   const priority = p => Number(p.suggested === specId) * 50 + Number(!p.local.some(t=>t.spec.id===specId))*16 + Number(!p.quiet)*4 - p.local.length*.45
   return plan.filter(p=>p.site).sort((a,b)=>priority(b)-priority(a) || a.site.score-b.site.score)[0]
 }
+
+
+// Orders are time-sensitive, but growing and growing more of the same species
+// are different decisions. Match uncovered order quantities first, then add
+// new species that can actually fill an open planting spot in the arboretum.
+export function selectNurserySeed({ plan, orders, nursery, unlocked, money, season }) {
+  const stock = new Map()
+  for (const n of nursery) stock.set(n.spec.id, (stock.get(n.spec.id) || 0) + 1)
+  const available = unlocked.filter(s => Math.round(s.cost * .35) <= money)
+  const unassigned = new Set(nursery)
+  for (const o of [...orders].sort((a,b) => a.daysLeft - b.daysLeft || b.grade - a.grade)) {
+    const matchingStock = [...unassigned].filter(n => {
+      if (n.spec.id !== o.specId) return false
+      const growthNeeded = Math.max(0, Math.floor(n.growth) + o.grade - n.grade - n.growth)
+      return n.grade >= o.grade || (n.growth + growthNeeded <= 2 && growthNeeded * 5 <= o.daysLeft)
+    }).sort((a,b) => a.grade - b.grade || a.growth - b.growth)
+    for (const n of matchingStock.slice(0, o.qty)) unassigned.delete(n)
+    const matching = available.find(s => s.id === o.specId)
+    // Raising a new seed to grade 2 takes ten days, longer than a normal order.
+    if (matching && o.qty > matchingStock.length && o.daysLeft >= 5 * o.grade)
+      return { spec: matching, reason: '주문에 필요' }
+  }
+  const seasonal = [['cherry','apple'], ['oak','birch','gum'], ['maple','rmaple','ash'], ['pine','spruce']][season]
+  let best
+  for (const s of available) {
+    if (stock.has(s.id)) continue
+    for (const p of plan) {
+      if (!p.site || p.local.some(t => t.spec.id === s.id)) continue
+      const localTypes = new Set(p.local.map(t => t.spec.id))
+      const need = themes[p.zone.id].findIndex(([, ids]) => ids.includes(s.id) && !ids.some(id => localTypes.has(id)))
+      const score = (need === -1 ? 0 : 20 - 3 * need) + (p.suggested === s.id ? 12 : 0)
+        + (seasonal.includes(s.id) ? 6 : 0) + (p.quiet ? 0 : 3) - Math.min(10, localTypes.size)
+      if (!best || score > best.score) best = { spec:s, score, zone:p.zone, reason:need === -1 ? '수종 다양성' : themes[p.zone.id][need][0] }
+    }
+  }
+  return best || null
+}
