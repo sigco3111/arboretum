@@ -2,7 +2,7 @@
 import { SPECIES, STAGES } from './trees.js'
 import { ZONES } from './world.js'
 import {
-  state, spec, zone, SEASONS, yearOf, dayOfSeason, GRADES,
+  state, spec, zone, SEASONS, yearOf, dayOfSeason, GRADES, COMP_REWARDS,
   plantSeed, sellSeedling, fulfillOrder, visitorCapacity,
   waterSeedling, waterAll, plantAllBeds, sellReady,
 } from './sim.js'
@@ -152,8 +152,15 @@ export function tryPlantAt(x, z) {
 // ---------- 도감 ----------
 function renderComp(body) {
   $('sheet-title').textContent = '수목 도감'
-  $('sheet-sub').textContent = `${state.discovered.length} / ${SPECIES.length}종`
-  body.innerHTML = `<div class="comp-grid">` + SPECIES.map((s) => {
+  const done = state.compRewards.includes(10)
+  $('sheet-sub').textContent = `${state.discovered.length} / ${SPECIES.length}종${done ? " · 칭호 '수목원장'" : ''}`
+  const rewardRows = COMP_REWARDS.map((r) => {
+    const got = state.compRewards.includes(r.n)
+    return `<div class="rowline" style="margin-top:4px;opacity:${got ? 0.55 : 1}">
+      <span style="font:500 12.5px 'Noto Sans KR'">${got ? '✓ ' : ''}${r.label}</span>
+      <span style="font:500 12px 'Noto Sans KR';color:var(--ink-soft)">${won(r.money)}${r.rep ? ` · 평판 +${r.rep}` : ''}${r.title ? ` · 칭호 '${r.title}'` : ''}</span></div>`
+  }).join('')
+  body.innerHTML = `<div class="mrow"><h3>수집 보상</h3>${rewardRows}</div><div class="comp-grid">` + SPECIES.map((s) => {
     const found = state.discovered.includes(s.id)
     const count = ctx.grove.trees.filter((t) => t.spec.id === s.id).length
     if (!found)

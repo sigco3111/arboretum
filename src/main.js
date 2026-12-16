@@ -5,7 +5,7 @@ import { buildWorld, zoneAt, ZONES, NURSERY, PATHS, ENTRANCE, tintGround, PLOT }
 import { groundHeight } from './world-forest.js'
 import {
   state, spec, seasonOf, seasonBlend, tick, autoTick, visitorCapacity, visitorSpend,
-  save, load, applySave, DAY_SECONDS, takeSeedling, plantSeed,
+  save, load, applySave, DAY_SECONDS, takeSeedling, plantSeed, checkCompRewards,
 } from './sim.js'
 import { VisitorSystem } from './visitors.js'
 import { loadScaled } from './assets.js'
@@ -441,6 +441,8 @@ function loop() {
       else if (ev.type === 'expired') UI.toast(`주문 하나가 기한 만료로 사라졌습니다`)
     }
     tickGrowth()
+    for (const r of checkCompRewards())
+      UI.toast(`도감 ${r.label} 보상 +${r.money.toLocaleString()}원${r.rep ? ` · 평판 +${r.rep}` : ''}${r.title ? ` · 칭호 '${r.title}'` : ''}`)
     const did = autoTick(null, world.beds)
     for (const d of did) UI.toast('[위임] ' + d)
     if (did.length) refreshNursery()

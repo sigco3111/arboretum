@@ -27,6 +27,7 @@ export const state = {
   totalEarned: 0,
   stats: { sold: 0, planted: 0, ordersDone: 0 },
   orders: [], // {id, specId, grade, qty, daysLeft, reward}
+  compRewards: [], // claimed 도감 milestone ids
   visitors: [],
   nextOrderId: 1,
 }
@@ -35,6 +36,26 @@ export const spec = (id) => SPECIES.find((s) => s.id === id)
 
 export function discover(id) {
   if (!state.discovered.includes(id)) state.discovered.push(id)
+}
+
+// ---------- compendium collection rewards ----------
+export const COMP_REWARDS = [
+  { n: 3, money: 1500, rep: 0, label: '3종 수집' },
+  { n: 5, money: 3000, rep: 3, label: '5종 수집' },
+  { n: 7, money: 6000, rep: 5, label: '7종 수집' },
+  { n: 10, money: 15000, rep: 10, label: '전 종 수집', title: '수목원장' },
+]
+// grants any unclaimed milestones at/below the discovered count; returns granted
+export function checkCompRewards() {
+  const got = []
+  for (const r of COMP_REWARDS) {
+    if (state.discovered.length < r.n || state.compRewards.includes(r.n)) continue
+    state.compRewards.push(r.n)
+    state.money += r.money
+    state.reputation = Math.min(100, state.reputation + r.rep)
+    got.push(r)
+  }
+  return got
 }
 export const zone = (id) => ZONES.find((z) => z.id === id)
 
