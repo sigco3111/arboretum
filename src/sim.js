@@ -307,8 +307,8 @@ export function autoTick(groveApi, nurseryBeds) {
 }
 
 // ---------- save ----------
-const KEY = 'arboretum-save-v1'
-export function save(grove) {
+export const SAVE_KEY = 'arboretum-save-v1'
+export function snapshot(grove) {
   const data = {
     ...state,
     trees: grove.trees.map((t) => ({
@@ -317,20 +317,13 @@ export function save(grove) {
     nursery: state.nursery.map((n) => ({ slot: n.slot, spec: n.spec.id, grade: n.grade, growth: n.growth, moist: n.moist, pest: n.pest || 0 })),
   }
   delete data.visitors
-  localStorage.setItem(KEY, JSON.stringify(data))
-}
-export function load() {
-  try {
-    const raw = localStorage.getItem(KEY)
-    if (!raw) return null
-    return JSON.parse(raw)
-  } catch {
-    return null
-  }
+  return data
 }
 export function applySave(data) {
   const { trees, nursery, ...rest } = data
-  Object.assign(state, rest)
+  for (const key of Object.keys(state)) {
+    if (key !== 'visitors' && Object.hasOwn(rest, key)) state[key] = rest[key]
+  }
   state.attendance = Array.isArray(rest.attendance) ? rest.attendance : []
   state.attendanceStart = Number.isInteger(rest.attendanceStart) ? rest.attendanceStart : state.attendance[0]?.day ?? Math.floor(state.day)
   if (!Array.isArray(state.wildlife)) state.wildlife = []

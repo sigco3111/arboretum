@@ -5,6 +5,7 @@ import { weatherLabel, weatherAt, recentRain } from './weather.js'
 import { SPECIES, STAGES } from './trees.js'
 import { ZONES, PATHS, PLOT } from './world.js'
 import { zonePull } from './park-plan.js'
+import { MAX_SAVE_BYTES } from './save-files.js'
 import {
   state, spec, zone, SEASONS, yearOf, dayOfSeason, GRADES, COMP_REWARDS,
   plantSeed, sellSeedling, fulfillOrder, visitorCapacity, restoreForest, seasonOf,
@@ -40,18 +41,23 @@ export function initUI(context) {
     btn.onclick = () => {
       state.speed = Number(btn.dataset.s)
       document.querySelectorAll('#speed button').forEach((b) => b.classList.toggle('on', b === btn))
+      ctx.actions.save()
     }
+  document.querySelectorAll('#speed button').forEach(b => b.classList.toggle('on', Number(b.dataset.s) === state.speed))
+  initSaveUI()
   $('nav-plant').onclick = () => toggleSheet('plant')
   $('nav-comp').onclick = () => toggleSheet('comp')
   $('nav-mgmt').onclick = () => toggleSheet('mgmt')
   $('nav-park').onclick = () => toggleSheet('park')
   $('sheet-close').onclick = closeSheet
-  document.addEventListener('keydown',e=>{ if (e.key==='Escape' && openKind) closeSheet() })
+  document.addEventListener('keydown',e=>{ if (e.key==='Escape' && openKind && !$('save-confirm').open) closeSheet() })
   $('sheet-wrap').onclick = (e) => { if (e.target.id === 'sheet-wrap') closeSheet() }
+  $('save-status').onclick = () => toggleSheet('save')
   $('plant-cancel').onclick = () => setPlaceMode(null)
 }
 export function closeSheet() {
   $('sheet-wrap').classList.remove('open','park-sheet')
+  $('save-status').setAttribute('aria-expanded', 'false')
   openKind = null
   for (const b of document.querySelectorAll('#nav button')) b.classList.remove('on')
 }
@@ -59,7 +65,8 @@ function toggleSheet(kind) {
   if (openKind === kind) return closeSheet()
   openKind = kind
   for (const b of document.querySelectorAll('#nav button')) b.classList.remove('on')
-  $({ plant: 'nav-plant', comp: 'nav-comp', mgmt: 'nav-mgmt', park:'nav-park' }[kind]).classList.add('on')
+  $({ plant: 'nav-plant', comp: 'nav-comp', mgmt: 'nav-mgmt', park:'nav-park', save:'save-status' }[kind]).classList.add('on')
+  $('save-status').setAttribute('aria-expanded', String(kind === 'save'))
   $('sheet-wrap').classList.toggle('park-sheet',kind==='park')
   $('sheet-body').scrollTop=0
   renderSheet()
@@ -73,7 +80,93 @@ function renderSheet() {
   if (openKind === 'plant') renderPlant(body)
   else if (openKind === 'comp') renderComp(body)
   else if (openKind === 'park') renderPark(body)
+  else if (openKind === 'save') renderSave(body)
   else renderMgmt(body)
+}
+
+// ---------- save sheet ----------
+const saveLabels = { saved: '자동 저장됨', error: '자동 저장 불가', invalid: '기존 저장 확인 필요', conflict: '다른 탭과 저장 충돌', test: '테스트 · 저장 안 함' }
+let saveMessage = ''
+export function showSaveStatus(status) {
+  const indicator = $('save-status')
+  if (indicator.dataset.status === status) return
+  indicator.dataset.status = status
+  $('save-label').textContent = saveLabels[status]
+  if (openKind === 'save') $('save-detail').textContent = saveDescription(status)
+}
+function saveDescription(status) {
+  if (status === 'error') return '브라우저가 저장을 허용하지 않거나 저장 공간이 부족합니다. 진행을 잃지 않으려면 파일로 내보내세요.'
+  if (status === 'invalid') return '기존 저장을 읽을 수 없어 덮어쓰지 않았습니다. 저장 파일을 불러오거나 새 게임을 시작할 수 있습니다.'
+  if (status === 'conflict') return '다른 탭이 저장을 바꿔 이 탭에서 덮어쓰지 않았습니다. 이 탭의 진행을 남기려면 파일로 내보낸 뒤 새로고침하세요.'
+  if (status === 'test') return '테스트 플레이는 기존 게임 저장을 읽거나 바꾸지 않습니다.'
+  return '이 브라우저에 자동 저장되며, 같은 브라우저에서 다시 열면 이어집니다.'
+}
+function setSaveMessage(text) {
+  saveMessage = text
+  if ($('save-message')) $('save-message').textContent = text
+}
+function exportCurrent() {
+  try {
+    ctx.actions.saveFiles.download()
+    setSaveMessage('다운로드가 시작됐습니다. 파일 앱 또는 다운로드 폴더에서 확인하세요.')
+  } catch {
+    setSaveMessage('파일을 내보내지 못했습니다. 이 탭을 닫기 전에 다시 시도하세요.')
+  }
+}
+function askSaveChange(data) {
+  const reset = data === null
+  $('save-confirm-title').textContent = reset ? '새 게임을 시작할까요?' : '이 저장 파일을 불러올까요?'
+  $('save-confirm-copy').textContent = reset
+    ? '이 브라우저의 현재 수목원 기록을 지우고 처음부터 시작합니다. 이미 내보낸 파일은 지워지지 않습니다.'
+    : `${yearOf(data.day)}년차 · ${SEASONS[seasonOf(data.day)]} ${dayOfSeason(data.day)}일 · 자금 ${won(data.money)} · 나무 ${data.trees.length}그루. 현재 플레이는 이 기록으로 바뀝니다.`
+  const commit = $('save-confirm-commit')
+  commit.textContent = reset ? '초기화하고 시작' : '이 기록 불러오기'
+  commit.classList.toggle('danger', reset)
+  commit.onclick = () => {
+    if (ctx.actions.saveFiles.replace(data)) return
+    $('save-confirm').close()
+    setSaveMessage('기록을 바꾸지 못했습니다. 다른 탭을 닫고 새로고침하거나 브라우저의 저장 설정을 확인하세요.')
+  }
+  $('save-confirm').showModal()
+  $('save-confirm-cancel').focus()
+}
+function initSaveUI() {
+  const input = $('save-input')
+  input.onchange = async () => {
+    const file = input.files[0]
+    input.value = ''
+    if (!file) return
+    try {
+      if (file.size > MAX_SAVE_BYTES) throw new Error('size')
+      const data = ctx.actions.saveFiles.parse(await file.text())
+      setSaveMessage('')
+      if (!$('save-confirm').open) askSaveChange(data)
+    } catch {
+      setSaveMessage('수목원 저장 파일을 읽을 수 없습니다. 기존 플레이는 그대로입니다.')
+    }
+  }
+  $('save-confirm-cancel').onclick = () => $('save-confirm').close()
+  $('save-confirm-backup').onclick = () => { exportCurrent(); $('save-confirm').close() }
+}
+function renderSave(body) {
+  $('sheet-title').textContent = '저장 관리'
+  $('sheet-sub').textContent = ''
+  const enabled = Boolean(ctx.actions.saveFiles)
+  body.innerHTML = `<div class="save-panel">
+    <div class="save-card"><h3>자동 저장</h3><p id="save-detail"></p></div>
+    <div class="save-card"><h3>파일로 이어하기</h3><p>시크릿 창을 닫기 전이나 다른 기기로 옮기기 전에 파일을 받아 두세요.</p>
+      <div class="save-actions"><button type="button" class="btn" id="save-export">저장 파일 내보내기</button>
+      <button type="button" class="btn ghost" id="save-import">불러오기</button></div></div>
+    <div class="save-card save-reset-card"><h3>새 게임</h3><p>현재 플레이를 지우고 처음부터 시작합니다.</p>
+      <button type="button" class="btn ghost danger" id="save-reset">게임 초기화</button></div>
+    <p id="save-message" role="status"></p>
+  </div>`
+  $('save-detail').textContent = saveDescription($('save-status').dataset.status)
+  $('save-message').textContent = saveMessage
+  for (const id of ['save-export', 'save-import', 'save-reset']) $(id).disabled = !enabled
+  $('save-export').onclick = exportCurrent
+  $('save-import').onclick = () => $('save-input').click()
+  $('save-reset').onclick = () => askSaveChange(null)
 }
 
 // ---------- garden dashboard ----------
@@ -327,11 +420,12 @@ function renderMgmt(body) {
     ctx.actions.save()
     rerenderIfOpen()
   })
-  $('m-auto').onclick = () => { state.auto.on = !state.auto.on; toast(state.auto.on ? '자동 위임을 켰습니다' : '자동 위임을 껐습니다'); rerenderIfOpen() }
+  $('m-auto').onclick = () => { state.auto.on = !state.auto.on; ctx.actions.save(); toast(state.auto.on ? '자동 위임을 켰습니다' : '자동 위임을 껐습니다'); rerenderIfOpen() }
   for (const [id, key] of [['m-auto-water', 'water'], ['m-auto-plant', 'plant'], ['m-auto-sell', 'sell']])
-    $(id).onclick = () => { state.auto[key] = !state.auto[key]; rerenderIfOpen() }
+    $(id).onclick = () => { state.auto[key] = !state.auto[key]; ctx.actions.save(); rerenderIfOpen() }
   $('m-water-all').onclick = () => {
     const c = waterAll()
+    if (c) ctx.actions.save()
     toast(c ? `묘목 ${c}개에 물을 줬습니다` : '모든 묘목의 수분이 충분합니다')
     rerenderIfOpen()
   }
@@ -339,32 +433,34 @@ function renderMgmt(body) {
     const { count, total } = sellReady()
     if (count) {
       toast(`완성 묘목 ${count}개 판매 +${won(total)}`)
-      ctx.actions.refreshNursery(); rerenderIfOpen()
+      ctx.actions.refreshNursery(); ctx.actions.save(); rerenderIfOpen()
     } else toast('주문에 필요 없는 완성 묘목이 없습니다')
   }
-  $('m-adm').oninput = (e) => { state.admission = Number(e.target.value); rerenderIfOpen() }
+  $('m-adm').oninput = (e) => { state.admission = Number(e.target.value); ctx.actions.save(); rerenderIfOpen() }
   const prem = $('m-prem')
-  if (prem) prem.oninput = (e) => { state.premiumTicket = Number(e.target.value); rerenderIfOpen() }
+  if (prem) prem.oninput = (e) => { state.premiumTicket = Number(e.target.value); ctx.actions.save(); rerenderIfOpen() }
   $('m-shop').onclick = () => { closeSheet(); setPlaceMode('shop') }
   $('m-cafe').onclick = () => { closeSheet(); setPlaceMode('cafe') }
   body.querySelectorAll('[data-box]').forEach((b) => b.onclick = () => {
     state.money -= 2000; state.donationBoxes[b.dataset.box] = true
-    ctx.actions.addDonationBox(b.dataset.box); toast('기부함을 놓았습니다'); rerenderIfOpen()
+    ctx.actions.addDonationBox(b.dataset.box); ctx.actions.save(); toast('기부함을 놓았습니다'); rerenderIfOpen()
   })
   body.querySelectorAll('[data-zone]').forEach((b) => b.onclick = () => {
     const z = zone(b.dataset.zone)
     state.money -= z.cost; state.unlockedZones.push(z.id)
-    ctx.actions.unlockZone(z.id); toast(`${z.ko}을(를) 개방했습니다`); rerenderIfOpen()
+    ctx.actions.unlockZone(z.id); ctx.actions.save(); toast(`${z.ko}을(를) 개방했습니다`); rerenderIfOpen()
   })
   body.querySelectorAll('[data-unlock]').forEach((b) => b.onclick = () => {
     const s = spec(b.dataset.unlock)
     state.money -= s.cost; state.unlockedSpecies.push(s.id)
+    ctx.actions.save()
     toast(`${s.ko} 씨앗을 개방했습니다`); rerenderIfOpen()
   })
   body.querySelectorAll('[data-water]').forEach((b) => b.onclick = () => {
     const n = state.nursery[Number(b.dataset.water)]
     if (!n) return
     waterSeedling(n)
+    ctx.actions.save()
     toast(`${n.spec.ko} 묘목에 물을 줬습니다`)
     rerenderIfOpen()
   })
@@ -373,12 +469,12 @@ function renderMgmt(body) {
     if (!n) return
     const p = sellSeedling(n)
     toast(`${n.spec.ko} 묘목 판매 +${won(p)}`)
-    ctx.actions.refreshNursery(); rerenderIfOpen()
+    ctx.actions.refreshNursery(); ctx.actions.save(); rerenderIfOpen()
   })
   body.querySelectorAll('[data-order]').forEach((b) => b.onclick = () => {
     const o = state.orders[Number(b.dataset.order)]
     if (!o) return
     const r = fulfillOrder(o)
-    if (r) { toast(`주문 납품 완료 +${won(r)}`); ctx.actions.refreshNursery(); rerenderIfOpen() }
+    if (r) { toast(`주문 납품 완료 +${won(r)}`); ctx.actions.refreshNursery(); ctx.actions.save(); rerenderIfOpen() }
   })
 }

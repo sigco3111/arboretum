@@ -13,11 +13,12 @@ import { buildWorld, zoneAt, ZONES, NURSERY, PATHS, ENTRANCE, tintGround, PLOT }
 import { groundHeight } from './world-forest.js'
 import {
   state, spec, seasonOf, seasonBlend, tick, autoTick, visitorCapacity, visitorVisit, zoneAppeal,
-  save, load, applySave, DAY_SECONDS, takeSeedling, plantSeed, checkCompRewards, recordWildlife, noteAttendance,
+  applySave, DAY_SECONDS, takeSeedling, plantSeed, checkCompRewards, recordWildlife, noteAttendance,
 } from './sim.js'
 import { VisitorSystem } from './visitors.js'
 import { loadScaled } from './assets.js'
 import * as UI from './ui.js'
+import { createSaveStore, downloadSave, parseSaveFile } from './save-files.js'
 
 const PARAMS = new URLSearchParams(location.search)
 const TEST = PARAMS.has('test')
@@ -138,6 +139,8 @@ function updateCamera(dt) {
 
 // ---------- module state filled by boot ----------
 let world, grove, nurseryGrove, visitors, ecology
+const saves = createSaveStore(UI.showSaveStatus)
+function autosave() { if (!TEST) saves.save(grove) }
 
 function refreshNursery() {
   const want = new Map(state.nursery.map((n) => [n.slot, n]))
@@ -211,6 +214,7 @@ function tryPlaceAt(kind, x, z) {
   addBuilding(kind, { x, z })
   UI.setPlaceMode(null)
   UI.toast(`${ko} 지었습니다`)
+  autosave()
   UI.rerenderIfOpen()
 }
 function addDonationBox(zoneId) {
@@ -288,7 +292,7 @@ function plantFromNursery(n) {
   focusPark(x,z)
   UI.toast(`${zn.ko}에 ${n.spec.ko} 이식 완료${target.quiet ? ' · 조용한 서식지' : after>before ? ` · 동시 방문 수요 ${before} → ${after}명` : ' · 이 구역의 산책 매력이 올랐어요'}`)
   refreshNursery()
-  if (!TEST) save(grove)
+  autosave()
   return true
 }
 
@@ -358,7 +362,7 @@ async function boot() {
   for (const s of SPECIES) UI.thumbs.set(s.id, makeThumb(buildModel(s, 2)))
   loadFill.style.width = '100%'
 
-  const data = TEST ? null : load()
+  const data = TEST ? null : saves.read()
   if (data) {
     const { trees, nursery } = applySave(data)
     for (const t of trees) {
@@ -390,7 +394,12 @@ async function boot() {
       addBuilding,
       addDonationBox,
       unlockZone: () => {},
-      save: () => { if (!TEST) save(grove) },
+      save: autosave,
+      saveFiles: TEST ? null : {
+        download: () => downloadSave(grove),
+        parse: text => parseSaveFile(text, world.beds.length, world.radius),
+        replace: saves.replace,
+      },
     },
   })
 
@@ -419,7 +428,7 @@ async function boot() {
   }
   ecology = createEcologyView(scene, camera, (id, zoneId) => {
     if (!recordWildlife(id, zoneId)) { UI.toast('이미 도감에 기록했습니다'); return }
-    if (!TEST) save(grove)
+    autosave()
     UI.toast(`${wildlifeName[id]} 관찰을 생태 도감에 기록했습니다`)
     UI.openCompendium()
   })
@@ -459,6 +468,13 @@ async function boot() {
   if (SHEET) setTimeout(() => {
     ({ plant: document.getElementById('nav-plant'), comp: document.getElementById('nav-comp'), mgmt: document.getElementById('nav-mgmt'), park: document.getElementById('nav-park') })[SHEET]?.click()
   }, 800)
+  if (TEST) UI.showSaveStatus('test')
+  else {
+    autosave()
+    setInterval(autosave, 15_000)
+    document.addEventListener('visibilitychange', () => { if (document.hidden) autosave() })
+    addEventListener('pagehide', autosave)
+  }
   loop()
 }
 
@@ -544,7 +560,6 @@ function makeBubble(ch, color) {
 // ---------- main loop ----------
 let last = performance.now()
 let windT = 0
-let saveTimer = 0
 let nextHabitatReview = 0
 function loop() {
   requestAnimationFrame(loop)
@@ -658,9 +673,6 @@ function loop() {
   UI.updateHUD(grove, visitors.list.length, weather)
   renderer.render(scene, camera)
 
-  saveTimer += dt
-  if (saveTimer > 15) { saveTimer = 0; if (!TEST) save(grove) }
-
   if (STATS) {
     const el = document.getElementById('err')
     el.style.display = 'block'
@@ -669,7 +681,6 @@ function loop() {
     el.textContent = `calls ${ri.calls} | tris ${ri.triangles} | trees ${grove.trees.length} | visitors ${visitors.list.length}`
   }
 }
-addEventListener('visibilitychange', () => { if (document.hidden && !TEST && grove) save(grove) })
 
 boot().catch((e) => {
   const el = document.getElementById('err')
