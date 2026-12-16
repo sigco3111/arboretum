@@ -50,20 +50,27 @@ function terrainMaterial(p) {
   const ground = groundMaterial(maps, true)
   const dirt = generateGroundMaps({ ...p, density: 0 }, 256)
   for (const t of [maps.albedo, maps.normal, dirt.albedo, dirt.orm]) t.anisotropy = 4
+  const snow = ground.userData.snow = { value: 0 }
+  const wet = ground.userData.wet = { value: 0 }
   ground.onBeforeCompile = (shader) => {
+    shader.uniforms.groundSnow = snow
+    shader.uniforms.groundWet = wet
     shader.uniforms.trailMap = { value: dirt.albedo }
     shader.uniforms.grainMap = { value: dirt.orm }
     shader.vertexShader =
       'attribute float trail; varying float vTrail;\n' +
       shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvTrail=trail;')
     shader.fragmentShader =
-      'varying float vTrail; uniform sampler2D trailMap, grainMap;\n' +
+      'varying float vTrail; uniform sampler2D trailMap, grainMap; uniform float groundSnow, groundWet;\n' +
       shader.fragmentShader.replace(
         '#include <map_fragment>',
         `#include <map_fragment>
       float grain=texture2D(grainMap,vMapUv*8.).a;
       diffuseColor.rgb=mix(diffuseColor.rgb,texture2D(trailMap,vMapUv).rgb*1.29,vTrail)
         * clamp(1.+(grain-.45)*2.1,.5,1.58);
+      diffuseColor.rgb *= 1. - groundWet * .23;
+      float coverage = smoothstep(.15,.78,groundSnow + .35*(grain - .45)) * (1. - .30*vTrail);
+      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.77,.84,.91),coverage);
     `,
       )
   }
@@ -125,6 +132,7 @@ export function terrain({ site, instances }, rng, p) {
 
 export function grassField({ site }, p) {
   const field = new T.Group()
+  field.userData.snow = 0
   const matrix = new T.Matrix4(),
     color = new T.Color(),
     sample = {}
@@ -193,7 +201,7 @@ export function grassField({ site }, p) {
   }
   field.update = (camera, time, wind) => {
     const { x, y, z } = camera.position
-    field.visible = Math.abs(y - groundHeight(x, z)) < 16
+    field.visible = field.userData.snow < 0.65 && Math.abs(y - groundHeight(x, z)) < 16
     if (!field.visible) return
     for (const batch of field.children) {
       batch.place(Math.round(x), Math.round(z))

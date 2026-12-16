@@ -1,3 +1,5 @@
+import { weatherAt, weatherAttendance } from './weather.js'
+import { buildWeatherView } from './weather-view.js'
 // 수목원 v0.1 — bootstrap, camera, loop.
 import * as T from 'three'
 import { SPECIES, Grove, buildModel, STAGE_DAYS, applySeasonTo, seasonEntries, applyImpostorSeason } from './trees.js'
@@ -27,6 +29,8 @@ renderer.shadowMap.type = T.PCFShadowMap
 document.getElementById('scene').appendChild(renderer.domElement)
 const scene = new T.Scene()
 const camera = new T.PerspectiveCamera(55, innerWidth / innerHeight, 0.5, 2000)
+const weatherView = buildWeatherView(scene)
+const WHITE_GROUND = new T.Color(1, 1, 1)
 
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight
@@ -430,18 +434,18 @@ function spawnVisitor() {
   }
   visitors.spawn(picks)
 }
-function tickVisitorFlow(dt) {
+function tickVisitorFlow(dt, weather) {
   spawnTimer -= dt
-  const cap = visitorCapacity(grove.trees)
+  const cap = visitorCapacity(grove.trees, weather.kind)
   const dayFrac = state.day % 1
   const open = dayFrac > 0.15 && dayFrac < 0.85
   if (open && state.speed > 0 && visitors.list.length < cap && spawnTimer <= 0) {
     spawnVisitor()
-    spawnTimer = 2.5 + Math.random() * 3
+    spawnTimer = (2.5 + Math.random() * 3) / weatherAttendance(weather.kind)
   }
   visitors.update(dt)
   for (const v of visitors.drainFinished()) {
-    const { spend, sat } = visitorVisit(grove.trees, v.visited)
+    const { spend, sat } = visitorVisit(grove.trees, v.visited, weather.kind)
     state.money += spend
     state.totalEarned += spend
     state.totalVisitors++
@@ -490,7 +494,8 @@ function loop() {
     if (did.length) refreshNursery()
     refreshNursery()
   }
-  tickVisitorFlow(sdt)
+  const weather = weatherAt(state.day)
+  tickVisitorFlow(sdt, weather)
   // zone reactions: appeal decides ♡ or a grey grumble over the visitor's head
   for (const { v, zoneId } of visitors.drainReactions()) {
     const a = zoneAppeal(zoneId, grove.trees)
@@ -515,7 +520,12 @@ function loop() {
   if (world.bgSeason) applySeasonTo(world.bgSeason, k, f)
   if (world.bgSeasonById) applyImpostorSeason(world.forest, world.bgSeasonById, k, f)
   const ground = world.group.getObjectByName('Ground')
-  if (ground) ground.material.color = tintGround(k, f)
+  if (ground) {
+    ground.material.color = tintGround(k, f).lerp(WHITE_GROUND, weather.snow * 0.95)
+    ground.material.userData.snow.value = weather.snow
+    ground.material.userData.wet.value = Number(weather.kind === 'rain')
+  }
+  world.grass.userData.snow = weather.snow
 
   // zone highlight while planting
   const planting = !!UI.getPlantTarget()
@@ -544,7 +554,8 @@ function loop() {
   }
 
   updateCamera(dt)
-  UI.updateHUD(grove, visitors.list.length)
+  weatherView(weather, dt, cam.fx, cam.fz, groundHeight(cam.fx, cam.fz))
+  UI.updateHUD(grove, visitors.list.length, weather)
   renderer.render(scene, camera)
 
   saveTimer += dt

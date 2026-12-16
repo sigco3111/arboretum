@@ -1,3 +1,4 @@
+import { weatherAt, weatherAttendance } from './weather.js'
 // Game state, time, seasons, nursery, economy, visitors, automation, save.
 import { SPECIES, STAGE_DAYS } from './trees.js'
 import { ZONES } from './world.js'
@@ -151,13 +152,13 @@ export function zoneAppeal(zoneId, trees) {
   return a
 }
 
-export function visitorCapacity(trees) {
+export function visitorCapacity(trees, weather = weatherAt(state.day).kind) {
   const div = new Set(trees.map((t) => t.spec.id)).size
   let cap = 4 + div * 1.5 + state.reputation * 0.25
   cap *= Math.max(0.25, 1 - (state.admission - 800) / 4000)
   if (state.buildings.shop) cap *= 1.15
   if (state.buildings.cafe) cap *= 1.2
-  return Math.floor(cap)
+  return Math.max(1, Math.floor(cap * weatherAttendance(weather)))
 }
 
 function tickVisitors(dtDays, trees, events) {
@@ -165,7 +166,7 @@ function tickVisitors(dtDays, trees, events) {
 }
 
 // per-visitor visit result: spend + satisfaction (satisfaction feeds reputation)
-export function visitorVisit(trees, visitedZoneIds) {
+export function visitorVisit(trees, visitedZoneIds, weather = weatherAt(state.day).kind) {
   const div = new Set(trees.map((t) => t.spec.id)).size
   let sat = 50 + Math.min(30, visitedZoneIds.reduce((s, id) => s + zoneAppeal(id, trees), 0) * 0.8)
   sat += Math.min(10, div * 1.2)
@@ -182,7 +183,9 @@ export function visitorVisit(trees, visitedZoneIds) {
   }
   // gift shop: souvenirs scale with collection diversity; cafe spend scales with satisfaction
   if (state.buildings.shop && Math.random() < 0.25 + sat / 200) spend += 400 + div * 60
-  if (state.buildings.cafe && Math.random() < 0.3 + sat / 200) spend += Math.round(900 + sat * 5)
+  const rainy = weather === 'rain'
+  if (state.buildings.cafe && Math.random() < (rainy ? 0.54 : 0.3) + sat / 200)
+    spend += Math.round((900 + sat * 5) * (rainy ? 1.16 : 1))
   return { spend, sat }
 }
 

@@ -1,3 +1,4 @@
+import { weatherLabel } from './weather.js'
 // HUD, sheets (심기/도감/경영), toasts, planting banner.
 import { SPECIES, STAGES } from './trees.js'
 import { ZONES } from './world.js'
@@ -20,8 +21,8 @@ export function toast(msg) {
   setTimeout(() => el.remove(), 2700)
 }
 
-export function updateHUD(grove, visitors) {
-  $('st-date').textContent = `${yearOf(state.day)}년차 · ${SEASONS[Math.floor(state.day / 10) % 4]} ${dayOfSeason(state.day)}일`
+export function updateHUD(grove, visitors, weather) {
+  $('st-date').textContent = `${yearOf(state.day)}년차 · ${SEASONS[Math.floor(state.day / 10) % 4]} ${dayOfSeason(state.day)}일 · ${weatherLabel[weather.kind]}`
   $('st-money').textContent = won(state.money)
   $('st-visitors').textContent = visitors
   $('st-rep').textContent = Math.round(state.reputation)
@@ -215,7 +216,7 @@ function renderMgmt(body) {
 
     <div class="mrow"><h3>입장료 <span class="val">${won(state.admission)}</span></h3>
       <input type="range" id="m-adm" min="0" max="5000" step="250" value="${state.admission}">
-      <p>예상 방문객 약 ${cap}명/일 — 비쌀수록 줄어듭니다. 평판과 수종 다양성이 늘리는 쪽입니다.</p>
+      <p>예상 방문객 약 ${cap}명/일 — 비쌀수록 줄어듭니다. 평판과 수종 다양성이 손님을 부릅니다. 비와 눈에는 손님이 줄어듭니다.</p>
       <p>최근 방문객 만족도 ${state.satAvg == null ? '–' : Math.round(state.satAvg) + '%'} — 만족한 손님이 평판을 올리고 더 많이 씁니다.</p></div>
 
     <div class="mrow"><h3>하늘 정원(C) 프리미엄 티켓 <span class="val">${won(state.premiumTicket)}</span></h3>
@@ -223,7 +224,7 @@ function renderMgmt(body) {
       <p>${state.unlockedZones.includes('C') ? 'C 구역 입장에 추가로 받습니다.' : 'C 구역 개방 후 설정할 수 있습니다.'}</p></div>
 
     <div class="mrow"><h3>시설</h3>
-      <p>놓을 자리를 직접 고릅니다. 매점: 방문객 15% 증가, 도감 수집이 많을수록 기념품 매출 증가 · 카페: 20% 증가, 만족한 손님이 더 많이 소비</p>
+      <p>놓을 자리를 직접 고릅니다. 매점: 방문객 15% 증가, 도감 수집이 많을수록 기념품 매출 증가 · 카페: 20% 증가, 비 오는 날엔 손님 한 사람당 카페 지출 증가</p>
       <button class="btn" id="m-shop" ${state.buildings.shop || state.money < 6000 ? 'disabled' : ''}>매점 짓기 ${won(6000)}</button>
       <button class="btn" id="m-cafe" ${state.buildings.cafe || state.money < 15000 ? 'disabled' : ''}>카페 짓기 ${won(15000)}</button></div>
 
