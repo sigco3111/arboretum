@@ -196,6 +196,33 @@ body {
   background: #fdf0ec; border: 1px solid var(--red); color: var(--red);
   font: 12px/1.5 monospace; padding: 10px; border-radius: 6px; white-space: pre-wrap;
 }
+
+#sheet .grab {position:relative;min-height:25px}
+#sheet-close {position:absolute;right:12px;top:3px;width:34px;height:34px;background:#efe8da;color:#34493e;border:1px solid var(--line);border-radius:50%;font-size:22px;line-height:1;cursor:pointer;z-index:2}
+#sheet h2 {padding-right:56px;gap:7px}
+.park-sheet #sheet {max-height:82%;}
+.park-panel {max-width:780px;margin:auto;display:grid;gap:10px}
+.park-panel header {display:flex;justify-content:space-between;align-items:center;font-size:13px;margin-bottom:5px}
+.park-panel header span {font-weight:500;color:#4d675d;font-size:10px}
+.park-kpis {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.park-kpi {display:flex;flex-direction:column;min-width:0;padding:9px 6px 9px 9px;background:#e4eddf;border:1px solid #c9d8c4;border-radius:9px;color:#244334}
+.park-kpi span {font-size:10px;font-weight:700}.park-kpi strong {font-size:clamp(16px,4.7vw,23px);line-height:1.2;font-variant-numeric:tabular-nums;letter-spacing:-.05em}.park-kpi small {font-size:11px;margin-left:3px}.park-kpi em {font-style:normal;font-size:9px;margin-top:4px}
+.park-section {background:#fcf8ef;padding:8px 10px;border:1px solid #e5dac6;border-radius:10px}
+.park-charts {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.park-chart {display:flex;gap:4px;align-items:center;color:#4d675d;font-size:10px;font-weight:700;white-space:nowrap}
+.bars {display:grid;grid-auto-columns:minmax(0,1fr);grid-auto-flow:column;gap:3px;align-items:end;flex:1;height:27px;border-bottom:1px solid #d5dccc;padding-bottom:2px}
+.bars i {height:max(2px,var(--bar));background:#92b097;border-radius:3px 3px 0 0}.bars i:last-child{background:#327052}.park-chart:nth-child(2) .bars i{background:#c9ad71}.park-chart:nth-child(2) .bars i:last-child{background:#935b2d}
+.park-map {display:block;width:100%;height:clamp(128px,21svh,190px);border-radius:7px;background:#e4eddb}
+.park-tabs {display:flex;gap:5px;margin-top:6px;flex-wrap:wrap}.park-tabs button {border:1px solid #bfd0c1;border-radius:18px;background:#eef2e9;color:#254235;padding:7px 10px;font:700 11px 'Noto Sans KR',sans-serif;cursor:pointer}.park-tabs button[aria-pressed=true]{background:#285541;color:white;border-color:#285541}
+.park-target {display:grid;grid-template-columns:53px 1fr;gap:3px 9px;align-items:center;padding:8px 10px;background:#f6e9d3;border:1px solid #dfc396;border-radius:10px}.park-target-portrait{width:53px;height:49px;display:grid;place-items:center;border-radius:6px;background:#e4d6b7}.park-target-portrait img {width:47px;height:47px;mix-blend-mode:multiply}.park-target-copy {display:flex;flex-direction:column;color:#314b3a;min-width:0;font-size:11px;line-height:1.45}.park-target-copy em{font-size:10px;font-style:normal}.park-target-copy b{font-size:15px;color:#183e2c}.park-target-actions{grid-column:1/-1;display:flex;gap:6px}.park-target-actions .btn {flex:1;margin:2px 0 0;padding:8px 4px;font-size:11px}
+#park-marker {display:block;position:fixed;z-index:8;transform:translate(-50%,-108%);pointer-events:none;color:#fffdf4;background:#264938;border:1px solid #e8d09b;border-radius:20px;padding:5px 10px;font-size:11px;font-weight:700;white-space:nowrap;box-shadow:0 3px 14px #142d2366}
+#park-marker[data-planted=yes]{background:#f7e5bc;color:#2a4837}#park-marker[hidden]{display:none}
+.nursery-heading {font-size:13px;color:#2f523d;margin:10px 0 6px}.nursery-heading span{font-size:10px;color:#526758}.nursery-list {display:grid;gap:5px;margin-bottom:13px}.nursery-empty{font-size:11px;color:#526758}
+.nursery-goal{display:flex;justify-content:space-between;align-items:center;gap:4px;padding:6px 8px;border:1px solid #c8a66a;border-radius:8px;background:#fbedd2;color:#4c3b23;font-size:12px}.nursery-goal span{display:flex;flex-direction:column}.nursery-goal small{font-size:10px}.nursery-goal button{margin:0;font-size:10px;padding:7px 5px;flex-shrink:0}
+.nursery-card{display:grid;grid-template-columns:38px minmax(74px,1fr) auto;gap:4px;align-items:center;border:1px solid #e1d9ca;border-radius:7px;padding:4px;background:#fffdf6}.nursery-card img{width:38px;height:38px;mix-blend-mode:multiply}.nursery-info{display:flex;flex-direction:column;font-size:11px;min-width:0}.nursery-info span,.nursery-info small{font-size:10px;color:#4d675d}.nursery-info progress{width:min(100%,72px);height:6px;accent-color:#327052}.nursery-actions{display:flex;gap:3px}.nursery-actions .btn{margin:0;padding:9px 5px;font-size:10px;white-space:nowrap}.need-seed{background:#fff6df;border-color:#b88844;box-shadow:inset 0 0 0 1px #efd7a8}.seed-action{font-size:10px;padding:6px 3px;margin:4px 0 0}
+@media(min-width:760px){.park-panel{grid-template-columns:1.06fr 1fr}.park-kpis,.park-target{grid-column:1/-1}.park-charts{min-height:112px;grid-template-columns:1fr;align-content:center}.park-chart{font-size:12px}.bars{height:45px}.park-target{grid-template-columns:53px 1fr auto}.park-target-actions{grid-column:auto}.park-target-actions .btn{padding-inline:12px;white-space:nowrap}.nursery-actions .btn{font-size:12px;padding:9px 12px}}
+@media(max-width:350px){.nursery-actions {flex-direction:column}.nursery-actions .btn{padding:4px 5px}}
+@media(prefers-reduced-motion:reduce){#sheet{animation:none}}
 </style>
 </head>
 <body>
@@ -220,14 +247,16 @@ body {
   <button class="btn ghost" id="plant-cancel">취소</button>
 </div>
 
+<div id="park-marker" hidden></div>
 <div id="nav">
-  <button id="nav-plant"><span class="ico">🌱</span>심기</button>
+  <button id="nav-park"><span class="ico">🗺️</span>현황</button>
+  <button id="nav-plant"><span class="ico">🌱</span>묘목장</button>
   <button id="nav-comp"><span class="ico">📖</span>도감</button>
   <button id="nav-mgmt"><span class="ico">⚖️</span>경영</button>
 </div>
 
 <div id="sheet-wrap"><div id="sheet">
-  <div class="grab"><i></i></div>
+  <div class="grab"><i></i><button id="sheet-close" type="button" aria-label="닫기">×</button></div>
   <h2><span id="sheet-title"></span><span class="sub" id="sheet-sub"></span></h2>
   <div class="body" id="sheet-body"></div>
 </div></div>
