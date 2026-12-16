@@ -222,6 +222,29 @@ body {
 .nursery-card{display:grid;grid-template-columns:38px minmax(74px,1fr) auto;gap:4px;align-items:center;border:1px solid #e1d9ca;border-radius:7px;padding:4px;background:#fffdf6}.nursery-card img{width:38px;height:38px;mix-blend-mode:multiply}.nursery-info{display:flex;flex-direction:column;font-size:11px;min-width:0}.nursery-info span,.nursery-info small{font-size:10px;color:#4d675d}.nursery-info progress{width:min(100%,72px);height:6px;accent-color:#327052}.nursery-actions{display:flex;gap:3px}.nursery-actions .btn{margin:0;padding:9px 5px;font-size:10px;white-space:nowrap}.need-seed{background:#fff6df;border-color:#b88844;box-shadow:inset 0 0 0 1px #efd7a8}.seed-action{font-size:10px;padding:6px 3px;margin:4px 0 0}
 @media(min-width:760px){.park-panel{grid-template-columns:1.06fr 1fr}.park-kpis,.park-target{grid-column:1/-1}.park-charts{min-height:112px;grid-template-columns:1fr;align-content:center}.park-chart{font-size:12px}.bars{height:45px}.park-target{grid-template-columns:53px 1fr auto}.park-target-actions{grid-column:auto}.park-target-actions .btn{padding-inline:12px;white-space:nowrap}.nursery-actions .btn{font-size:12px;padding:9px 12px}}
 @media(max-width:350px){.nursery-actions {flex-direction:column}.nursery-actions .btn{padding:4px 5px}}
+/* save management */
+#save-status { display:flex; align-items:center; gap:5px; color:var(--green-deep); background:none; border:0;
+  padding:0 0 0 1px; min-height:31px; font:700 11px 'Noto Sans KR',sans-serif; cursor:pointer; text-align:left; }
+#save-status strong { color:var(--ink); font-weight:600; }
+#save-status[data-status=error] strong, #save-status[data-status=invalid] strong, #save-status[data-status=conflict] strong { color:#8a3828; }
+.save-panel { max-width:610px; margin:auto; display:grid; gap:8px; }
+.save-card { border:1px solid var(--line); border-radius:8px; padding:10px 12px; background:#fdfaf2; }
+.save-card h3 { font-size:14px; }
+.save-card p, #save-message { margin-top:4px; color:var(--ink-soft); font-size:12px; line-height:1.5; }
+#save-message:empty { display:none; }
+.save-actions { display:flex; flex-wrap:wrap; gap:0 8px; }
+.save-panel .btn, #save-confirm .btn { min-height:44px; }
+.save-reset-card { border-color:#d8b8a7; background:#fff5ee; }
+.btn.danger { color:white; border-color:#813a2a; background:#9f4532; }
+.btn.ghost.danger { color:#8a3828; border-color:#bd8b78; background:#fdf3eb; }
+#save-confirm { position:fixed; inset:0; margin:auto; width:min(410px, calc(100% - 26px)); max-height:86%; overflow:auto;
+  border:1px solid var(--line); border-radius:10px; background:var(--paper); color:var(--ink); padding:18px; }
+#save-confirm::backdrop { background:#1d3027aa; }
+#save-confirm h2 { font:700 18px 'Noto Serif KR',serif; }
+#save-confirm p { margin:8px 0 5px; font-size:13px; line-height:1.55; }
+#save-confirm .save-actions { margin-top:4px; }
+/* keep the save button and the speed controls clear of the planting prompt */
+#plant-banner { top:calc(env(safe-area-inset-top, 0px) + 105px); }
 @media(prefers-reduced-motion:reduce){#sheet{animation:none}}
 </style>
 </head>
@@ -236,6 +259,7 @@ body {
       <span>손님 <b id="st-visitors">0</b></span>
       <span>평판 <b id="st-rep">0</b></span>
     </div>
+    <button type="button" id="save-status" aria-controls="sheet-wrap" aria-expanded="false">저장 관리 <strong id="save-label" aria-live="polite">· 준비 중</strong> <span aria-hidden="true">›</span></button>
   </div>
   <div id="speed" class="plate">
     <button data-s="0">ⅹ0</button><button data-s="1" class="on">ⅹ1</button><button data-s="3">ⅹ3</button>
@@ -261,6 +285,16 @@ body {
   <div class="body" id="sheet-body"></div>
 </div></div>
 
+<input type="file" id="save-input" accept=".json,application/json" hidden>
+<dialog id="save-confirm" aria-labelledby="save-confirm-title" aria-describedby="save-confirm-copy">
+  <h2 id="save-confirm-title"></h2>
+  <p id="save-confirm-copy"></p>
+  <button type="button" class="btn ghost" id="save-confirm-backup">먼저 현재 기록 내보내기</button>
+  <div class="save-actions">
+    <button type="button" class="btn ghost" id="save-confirm-cancel" autofocus>취소</button>
+    <button type="button" class="btn" id="save-confirm-commit"></button>
+  </div>
+</dialog>
 <button id="observe-butterfly" class="wildlife-observe" type="button" hidden>나비 관찰</button>
 <button id="observe-crow" class="wildlife-observe" type="button" hidden>까마귀 관찰</button>
 <button id="observe-rabbit" class="wildlife-observe" type="button" hidden>발자국 추적</button>
