@@ -4,3 +4,20 @@ export const BUTTERFLY = 'butterfly'
 export const isCherryBloomSeason = (season) => season === 0
 export const isPilotBloom = (tree, season) => isCherryBloomSeason(season) && tree.spec.id === 'cherry' && tree.stage >= 1 && tree.zoneId === PILOT_ZONE
 export const butterflyHabitat = (trees, season, weather) => weather === 'clear' ? trees.find(t => isPilotBloom(t, season)) : undefined
+
+export const CROW = 'crow'
+export function habitatStatus(trees, zoneId, quiet, recentRain) {
+  const grove = trees.filter(t => t.zoneId === zoneId)
+  const mature = grove.filter(t => t.stage === 2)
+  const diversity = new Set(grove.map(t => t.spec.id)).size
+  const moisture = Math.min(100, Math.round(20 + Math.min(24, mature.length * 7) + Math.min(20, diversity * 5) + (zoneId === 'B' ? 16 : 0) + (recentRain ? 28 : 0)))
+  return { mature, diversity, moisture, quiet: Boolean(quiet) }
+}
+export function crowHabitat(trees, zoneIds, quietZones, weather, recentRain) {
+  if (weather !== 'clear') return undefined
+  for (const id of zoneIds) {
+    const h = habitatStatus(trees, id, quietZones[id], recentRain)
+    if (h.quiet && new Set(h.mature.map(t => t.spec.id)).size >= 2) return h.mature[0]
+  }
+}
+export const wildlifeName = { [BUTTERFLY]: '나비', [CROW]: '까마귀' }

@@ -1,5 +1,5 @@
-import { BUTTERFLY, PILOT_ZONE } from './ecology-rules.js'
-import { weatherLabel } from './weather.js'
+import { BUTTERFLY, CROW, PILOT_ZONE, wildlifeName, habitatStatus } from './ecology-rules.js'
+import { weatherLabel, recentRain } from './weather.js'
 // HUD, sheets (심기/도감/경영), toasts, planting banner.
 import { SPECIES, STAGES } from './trees.js'
 import { ZONES } from './world.js'
@@ -174,11 +174,9 @@ function renderComp(body) {
       <span style="font:500 12.5px 'Noto Sans KR'">${got ? '✓ ' : ''}${r.label}</span>
       <span style="font:500 12px 'Noto Sans KR';color:var(--ink-soft)">${won(r.money)}${r.rep ? ` · 평판 +${r.rep}` : ''}${r.title ? ` · 칭호 '${r.title}'` : ''}</span></div>`
   }).join('')
-  const seen = state.wildlife.find(item => item.id === BUTTERFLY)
-  const habitat = zone(PILOT_ZONE).ko
-  const wildlife = `<div class="mrow wildlife-log"><h3>생태 도감 <span class="val">${seen ? 1 : 0} / 1</span></h3>
-      <p>${seen ? `✓ 나비 · ${habitat}에서 관찰` : '미발견 · 나비'}</p>
-      <p>${seen ? '다음 서식지 힌트: 성목이 모인 조용한 숲은 새의 쉼터가 됩니다. 새 관찰은 이후 단계에서 추가합니다.' : `${habitat}에 어린나무 이상으로 자란 벚나무가 있으면 맑은 봄날 나비가 찾아옵니다. 화면에서 관찰 표식을 누르세요.`}</p></div>`
+  const wildlife = `<div class="mrow wildlife-log"><h3>생태 도감 <span class="val">${state.wildlife.length} / 2</span></h3>
+      ${[BUTTERFLY, CROW].map(id => { const obs = state.wildlife.find(item => item.id === id); return `<p>${obs ? `✓ ${wildlifeName[id]} · ${zone(obs.zoneId).ko}에서 관찰` : `미발견 · ${wildlifeName[id]}`}</p>` }).join('')}
+      <p>${state.wildlife.some(x => x.id === BUTTERFLY) ? '다음 서식지 힌트: 서로 다른 성목 두 종을 키우고 경영에서 조용한 구역으로 지정하면, 맑은 날 까마귀가 찾아옵니다.' : `${zone(PILOT_ZONE).ko}에 어린나무 이상 벚나무가 있으면 맑은 봄날 나비가 찾아옵니다.`}</p></div>`
   body.innerHTML = `${wildlife}<div class="mrow"><h3>수집 보상</h3>${rewardRows}</div><div class="comp-grid">` + SPECIES.map((s) => {
     const found = state.discovered.includes(s.id)
     const count = ctx.grove.trees.filter((t) => t.spec.id === s.id).length
@@ -221,6 +219,13 @@ function renderMgmt(body) {
       <div class="rowline" style="margin-top:6px"><span style="font:500 12.5px 'Noto Sans KR'">여유 자금으로 씨앗 심기</span><button class="tgl ${state.auto.plant ? 'on' : ''}" id="m-auto-plant"><i></i></button></div>
       <div class="rowline" style="margin-top:6px"><span style="font:500 12.5px 'Noto Sans KR'">꽉 차면 최고급 묘목 판매</span><button class="tgl ${state.auto.sell ? 'on' : ''}" id="m-auto-sell"><i></i></button></div></div>
 
+    <div class="mrow" id="habitat-summary"><h3>서식지 관리</h3>
+      <p>조용한 구역에는 손님이 새로 들르지 않고 산책로만 지나갑니다. 수목이 모이면 새가 찾아옵니다.</p>
+      ${ZONES.filter(z => state.unlockedZones.includes(z.id)).map(z => {
+        const h = habitatStatus(ctx.grove.trees, z.id, state.quietZones[z.id], recentRain(state.day))
+        return `<div class="habitat-zone"><div class="rowline"><strong>${z.ko}</strong><button class="btn ghost" data-quiet="${z.id}" aria-pressed="${h.quiet}">${h.quiet ? '조용한 구역 해제' : '조용한 구역 지정'}</button></div><p>성목 ${h.mature.length}그루 · ${h.diversity}종 · 습도 ${h.moisture}%</p></div>`
+      }).join('')}
+    </div>
     <div class="mrow"><h3>입장료 <span class="val">${won(state.admission)}</span></h3>
       <input type="range" id="m-adm" min="0" max="5000" step="250" value="${state.admission}">
       <p>예상 방문객 약 ${cap}명/일 — 비쌀수록 줄어듭니다. 평판과 수종 다양성이 손님을 부릅니다. 비와 눈에는 손님이 줄어듭니다.</p>
@@ -252,6 +257,12 @@ function renderMgmt(body) {
         <button class="btn ghost" id="m-sell-ready" ${state.nursery.some((n) => n.growth >= 2) ? '' : 'disabled'}>완성 묘목 모두 판매</button>
       </div>${sellRows}</div>
   `
+  body.querySelectorAll('[data-quiet]').forEach(btn => btn.onclick = () => {
+    const id = btn.dataset.quiet
+    state.quietZones[id] = !state.quietZones[id]
+    ctx.actions.save()
+    rerenderIfOpen()
+  })
   $('m-auto').onclick = () => { state.auto.on = !state.auto.on; toast(state.auto.on ? '자동 위임을 켰습니다' : '자동 위임을 껐습니다'); rerenderIfOpen() }
   for (const [id, key] of [['m-auto-water', 'water'], ['m-auto-plant', 'plant'], ['m-auto-sell', 'sell']])
     $(id).onclick = () => { state.auto[key] = !state.auto[key]; rerenderIfOpen() }

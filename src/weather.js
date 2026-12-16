@@ -16,3 +16,5 @@ export function weatherAt(day) {
 
 export const weatherLabel = { clear: '맑음', rain: '비', snow: '눈' }
 export const weatherAttendance = (kind) => kind === 'rain' ? 0.74 : kind === 'snow' ? 0.88 : 1
+
+export const recentRain = (day) => weatherAt(day).kind === 'rain' || (day >= 1 && weatherAt(day - 1).kind === 'rain')

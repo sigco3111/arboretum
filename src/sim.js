@@ -29,6 +29,7 @@ export const state = {
   totalEarned: 0,
   stats: { sold: 0, planted: 0, ordersDone: 0 },
   orders: [], // {id, specId, grade, qty, daysLeft, reward}
+  quietZones: {},
   wildlife: [], // observations with species, zone and in-game day
   compRewards: [], // claimed 도감 milestone ids
   visitors: [],
@@ -303,6 +304,7 @@ export function applySave(data) {
   const { trees, nursery, ...rest } = data
   Object.assign(state, rest)
   if (!Array.isArray(state.wildlife)) state.wildlife = []
+  if (!state.quietZones || typeof state.quietZones !== 'object') state.quietZones = {}
   if (typeof state.auto !== 'object' || state.auto === null)
     state.auto = { on: Boolean(state.auto), water: true, plant: true, sell: true }
   else state.auto = { on: false, water: true, plant: true, sell: true, ...state.auto }

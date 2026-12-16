@@ -1,6 +1,6 @@
-import { PILOT_ZONE, BUTTERFLY, butterflyHabitat } from './ecology-rules.js'
-import { createEcologyView } from './ecology-view.js'
-import { weatherAt, weatherAttendance } from './weather.js'
+import { PILOT_ZONE, BUTTERFLY, CROW, wildlifeName, butterflyHabitat, crowHabitat, habitatStatus } from './ecology-rules.js'
+import { createEcologyView, createHabitatView } from './ecology-view.js'
+import { weatherAt, weatherAttendance, recentRain } from './weather.js'
 import { buildWeatherView } from './weather-view.js'
 // 수목원 v0.1 — bootstrap, camera, loop.
 import * as T from 'three'
@@ -33,6 +33,7 @@ const scene = new T.Scene()
 const camera = new T.PerspectiveCamera(55, innerWidth / innerHeight, 0.5, 2000)
 const weatherView = buildWeatherView(scene)
 const WHITE_GROUND = new T.Color(1, 1, 1)
+const habitatView = createHabitatView(scene)
 
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight
@@ -345,6 +346,7 @@ async function boot() {
       addBuilding,
       addDonationBox,
       unlockZone: () => {},
+      save: () => { if (!TEST) save(grove) },
     },
   })
 
@@ -357,11 +359,15 @@ async function boot() {
     const rec = grove.add(spec('cherry'), 2, x, zz, -35)
     rec.zoneId = z.id; rec.y = groundHeight(x, zz); grove._flush(rec.slot)
     cam.tx = cam.fx = x; cam.tz = cam.fz = zz; cam.dist = 17; cam.pitch = 0.37
+    if (PARAMS.has('habitat')) {
+      const tree = grove.add(spec('oak'), 2, x + 5, zz - 2, -35)
+      tree.zoneId = z.id; tree.y = groundHeight(tree.x, tree.z); grove._flush(tree.slot)
+    }
   }
-  ecology = createEcologyView(scene, camera, () => {
-    if (!recordWildlife(BUTTERFLY, PILOT_ZONE)) { UI.toast('이미 도감에 기록한 나비입니다'); return }
+  ecology = createEcologyView(scene, camera, (id, zoneId) => {
+    if (!recordWildlife(id, zoneId)) { UI.toast('이미 도감에 기록했습니다'); return }
     if (!TEST) save(grove)
-    UI.toast('나비를 생태 도감에 기록했습니다')
+    UI.toast(`${wildlifeName[id]} 관찰을 생태 도감에 기록했습니다`)
     UI.openCompendium()
   })
   if (CLOSE) {
@@ -441,8 +447,8 @@ function testScenario() {
 // ---------- visitors ----------
 let spawnTimer = 0
 function spawnVisitor() {
-  const open = ZONES.filter((z) => state.unlockedZones.includes(z.id))
-  if (!open.length) return
+  const open = ZONES.filter((z) => state.unlockedZones.includes(z.id) && !state.quietZones[z.id])
+  if (!open.length) { visitors.spawn([]); return }
   const picks = [open[Math.floor(Math.random() * open.length)]]
   if (open.length > 1 && Math.random() < 0.5) {
     const other = open.filter((z) => z !== picks[0])
@@ -486,6 +492,7 @@ function makeBubble(ch, color) {
 let last = performance.now()
 let windT = 0
 let saveTimer = 0
+let nextHabitatReview = 0
 function loop() {
   requestAnimationFrame(loop)
   const now = performance.now()
@@ -570,7 +577,15 @@ function loop() {
   }
 
   updateCamera(dt)
-  ecology.update(butterflyHabitat(grove.trees, k, weather.kind), sdt)
+  const wetHabitat = recentRain(state.day)
+  if (now >= nextHabitatReview) {
+    nextHabitatReview = now + 350
+    habitatView(Object.fromEntries(state.unlockedZones.map(id => [id, habitatStatus(grove.trees,id,state.quietZones[id],wetHabitat)])), weather.kind, groundHeight)
+  }
+  ecology.update({
+    [BUTTERFLY]: butterflyHabitat(grove.trees, k, weather.kind),
+    [CROW]: crowHabitat(grove.trees, state.unlockedZones, state.quietZones, weather.kind, wetHabitat),
+  }, sdt)
   weatherView(weather, dt, cam.fx, cam.fz, groundHeight(cam.fx, cam.fz))
   UI.updateHUD(grove, visitors.list.length, weather)
   renderer.render(scene, camera)
