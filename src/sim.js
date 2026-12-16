@@ -1,3 +1,4 @@
+import { zonePull } from './park-plan.js'
 import { careForest, getHealth, nurseryStress, tickForestHealth, updateNurseryStress } from './forest-health.js'
 import { weatherAt, weatherAttendance } from './weather.js'
 // Game state, time, seasons, nursery, economy, visitors, automation, save.
@@ -27,6 +28,7 @@ export const state = {
   premiumTicket: 2000, // zone C extra
   auto: { on: false, water: true, plant: true, sell: true },
   totalVisitors: 0,
+  attendance: [], // recent game days: arrivals, gate revenue and visits by area
   totalEarned: 0,
   stats: { sold: 0, planted: 0, ordersDone: 0 },
   orders: [], // {id, specId, grade, qty, daysLeft, reward}
@@ -90,8 +92,10 @@ export function plantSeed(slotIdx, specId) {
   return n
 }
 
+export const seedlingPrice = (n, viaOrder = false) => Math.round(n.spec.cost * 0.5 * GRADE_MULT[n.grade] * (viaOrder ? 1.25 : 1))
 export function sellSeedling(n, viaOrder = false) {
-  const price = Math.round(n.spec.cost * 0.5 * GRADE_MULT[n.grade] * (viaOrder ? 1.25 : 1))
+  if (!state.nursery.includes(n)) return 0
+  const price = seedlingPrice(n, viaOrder)
   state.money += price
   state.totalEarned += price
   state.stats.sold++
@@ -101,7 +105,8 @@ export function sellSeedling(n, viaOrder = false) {
 
 export function takeSeedling(n) {
   // remove from nursery without pay (transplant to arboretum)
-  state.nursery.splice(state.nursery.indexOf(n), 1)
+  const i = state.nursery.indexOf(n)
+  if (i !== -1) state.nursery.splice(i, 1)
 }
 
 // grade rises at growth milestones if moisture was kept up
@@ -166,14 +171,30 @@ export function zoneAppeal(zoneId, trees) {
 export function visitorCapacity(trees, weather = weatherAt(state.day).kind) {
   const div = new Set(trees.map((t) => t.spec.id)).size
   let cap = 4 + div * 1.5 + state.reputation * 0.25
+  cap += state.unlockedZones.filter(id=>!state.quietZones[id]).reduce((total,id)=>total+(zonePull(trees,id,seasonOf(state.day))-1)*2,0)
   cap *= Math.max(0.25, 1 - (state.admission - 800) / 4000)
   if (state.buildings.shop) cap *= 1.15
   if (state.buildings.cafe) cap *= 1.2
   return Math.max(1, Math.floor(cap * weatherAttendance(weather)))
 }
 
-function tickVisitors(dtDays, trees, events) {
-  // visitor spawn/despawn handled by caller with real-time dt; here economy per visitor-day is approximated per spawn in visitors.js
+export function noteAttendance(key, value) {
+  const day = Math.floor(state.day)
+  let row = state.attendance.find(r=>r.day===day)
+  if (!row) {
+    row={day, arrivals:0, gate:0, zones:{}}
+    state.attendance.push(row)
+    state.attendance = state.attendance.filter(r=>r.day>=day-6)
+  }
+  if (key==='zone') row.zones[value]=(row.zones[value] || 0)+1
+  else if (key==='arrivals' || key==='gate') row[key]+=value
+}
+export function attendanceWeek() {
+  const current=Math.floor(state.day)
+  return Array.from({length:Math.min(7,current+1)},(_,i)=>{
+    const day=Math.max(0,current-6)+i
+    return state.attendance.find(r=>r.day===day) || {day, arrivals:0, gate:0, zones:{}}
+  })
 }
 
 // per-visitor visit result: spend + satisfaction (satisfaction feeds reputation)
@@ -197,7 +218,7 @@ export function visitorVisit(trees, visitedZoneIds, weather = weatherAt(state.da
   const rainy = weather === 'rain'
   if (state.buildings.cafe && Math.random() < (rainy ? 0.54 : 0.3) + sat / 200)
     spend += Math.round((900 + sat * 5) * (rainy ? 1.16 : 1))
-  return { spend, sat }
+  return { spend, sat, gate: state.admission + visitedZoneIds.filter(id=>zone(id).premium).length*state.premiumTicket }
 }
 
 // ---------- main tick (dtDays fractional game days) ----------
@@ -308,6 +329,7 @@ export function load() {
 export function applySave(data) {
   const { trees, nursery, ...rest } = data
   Object.assign(state, rest)
+  state.attendance = Array.isArray(rest.attendance) ? rest.attendance : []
   if (!Array.isArray(state.wildlife)) state.wildlife = []
   if (!state.forestHealth || typeof state.forestHealth !== 'object') state.forestHealth = {}
   if (!state.quietZones || typeof state.quietZones !== 'object') state.quietZones = {}

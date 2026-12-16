@@ -3,11 +3,12 @@ import { BUTTERFLY, CROW, RABBIT, EAGLE, SQUIRREL, PILOT_ZONE, wildlifeName, hab
 import { weatherLabel, weatherAt, recentRain } from './weather.js'
 // HUD, sheets (심기/도감/경영), toasts, planting banner.
 import { SPECIES, STAGES } from './trees.js'
-import { ZONES } from './world.js'
+import { ZONES, PATHS, PLOT } from './world.js'
+import { zonePull } from './park-plan.js'
 import {
   state, spec, zone, SEASONS, yearOf, dayOfSeason, GRADES, COMP_REWARDS,
   plantSeed, sellSeedling, fulfillOrder, visitorCapacity, restoreForest, seasonOf,
-  waterSeedling, waterAll, plantAllBeds, sellReady,
+  waterSeedling, waterAll, plantAllBeds, sellReady, seedlingPrice, attendanceWeek,
 } from './sim.js'
 
 const $ = (id) => document.getElementById(id)
@@ -43,11 +44,14 @@ export function initUI(context) {
   $('nav-plant').onclick = () => toggleSheet('plant')
   $('nav-comp').onclick = () => toggleSheet('comp')
   $('nav-mgmt').onclick = () => toggleSheet('mgmt')
+  $('nav-park').onclick = () => toggleSheet('park')
+  $('sheet-close').onclick = closeSheet
+  document.addEventListener('keydown',e=>{ if (e.key==='Escape' && openKind) closeSheet() })
   $('sheet-wrap').onclick = (e) => { if (e.target.id === 'sheet-wrap') closeSheet() }
-  $('plant-cancel').onclick = () => { setPlantMode(null); setPlaceMode(null) }
+  $('plant-cancel').onclick = () => setPlaceMode(null)
 }
 export function closeSheet() {
-  $('sheet-wrap').classList.remove('open')
+  $('sheet-wrap').classList.remove('open','park-sheet')
   openKind = null
   for (const b of document.querySelectorAll('#nav button')) b.classList.remove('on')
 }
@@ -55,7 +59,9 @@ function toggleSheet(kind) {
   if (openKind === kind) return closeSheet()
   openKind = kind
   for (const b of document.querySelectorAll('#nav button')) b.classList.remove('on')
-  $({ plant: 'nav-plant', comp: 'nav-comp', mgmt: 'nav-mgmt' }[kind]).classList.add('on')
+  $({ plant: 'nav-plant', comp: 'nav-comp', mgmt: 'nav-mgmt', park:'nav-park' }[kind]).classList.add('on')
+  $('sheet-wrap').classList.toggle('park-sheet',kind==='park')
+  $('sheet-body').scrollTop=0
   renderSheet()
   $('sheet-wrap').classList.add('open')
 }
@@ -66,103 +72,152 @@ function renderSheet() {
   const body = $('sheet-body')
   if (openKind === 'plant') renderPlant(body)
   else if (openKind === 'comp') renderComp(body)
+  else if (openKind === 'park') renderPark(body)
   else renderMgmt(body)
 }
 
-// ---------- 심기 ----------
+// ---------- garden dashboard ----------
+let selectedZone = 'A', nextDashboardUpdate = 0, metricsKey
+const pullLabel = (p) => p.quiet ? '조용한 서식지' : `산책 매력 ×${zonePull(ctx.grove.trees,p.zone.id,seasonOf(state.day)).toFixed(2)}`
+function parkMap() {
+  const points=PATHS.trail.map(([x,z])=>`${x.toFixed(1)},${z.toFixed(1)}`).join(' ')
+  return `<svg viewBox="${-PLOT.w*.45} ${-PLOT.d*.39} ${PLOT.w*.9} ${PLOT.d*.8}" preserveAspectRatio="xMidYMid meet" class="park-map" role="img" aria-label="구역별 오늘 방문 동선. 색이 짙을수록 방문이 많습니다.">
+    <defs><pattern id="park-grid" width="8" height="8" patternUnits="userSpaceOnUse"><path d="M 0 8 L 0 0 8 0" fill="none" stroke="#bacbb4" stroke-width=".24"/></pattern></defs>
+    <rect x="-500" y="-500" width="1000" height="1000" fill="url(#park-grid)"/>
+    <polyline points="${points}" fill="none" stroke="#bfa579" stroke-width="1.8" stroke-linecap="round"/>
+    ${ZONES.map(z=>{
+      const {x0,z0,x1,z1}=z.rect, open=state.unlockedZones.includes(z.id), quiet=state.quietZones[z.id]
+      const centerX=(x1+x0)/2,centerZ=(z1+z0)/2
+      const fork=PATHS.trail.reduce((best,p)=>Math.abs(p[1]-centerZ)<Math.abs(best[1]-centerZ)?p:best)
+      return `<g><rect data-zone-map="${z.id}" x="${x0}" y="${z0}" width="${x1-x0}" height="${z1-z0}" rx="3" fill="${open?'#33845c':'#9d9c89'}" fill-opacity="${z.id===selectedZone ? .44 : .2}" stroke="${z.id===selectedZone ? '#276644' : '#8a9f87'}" stroke-width="${z.id===selectedZone?1.8:.8}" ${!open?'stroke-dasharray="2 2"':''}/>
+      ${open&&!quiet?`<path d="M ${fork[0]} ${fork[1]} L ${centerX} ${centerZ}" fill="none" stroke="#ac8a5c" stroke-width="1" stroke-dasharray="1.7 1.4"/>`:''}
+      <text x="${centerX}" y="${centerZ-1}" text-anchor="middle" font-size="5.4" fill="#203e30" font-weight="700">${z.id} · ${z.ko}</text>
+      <text data-zone-count="${z.id}" x="${centerX}" y="${centerZ+6.5}" text-anchor="middle" font-size="4.4" fill="#315341">${open ? quiet?'조용한 구역':'0회' : '미개방'}</text></g>`
+    }).join('')}</svg>`
+}
+function chart(week,key,label) {
+  const peak=Math.max(1,...week.map(d=>d[key]))
+  const name=d=>`${yearOf(d.day)}년차 ${SEASONS[seasonOf(d.day)]} ${dayOfSeason(d.day)}일`
+  const unit=key==='gate'?'원':'명'
+  return `<div class="park-chart" role="img" aria-label="${label}: ${week.map(d=>`${name(d)} ${d[key].toLocaleString('ko-KR')}${unit}`).join(', ')}"><span>${label}</span><div class="bars" aria-hidden="true">${week.map(d=>`<i style="--bar:${d[key]/peak*100}%" title="${name(d)} · ${d[key].toLocaleString('ko-KR')}${unit}"></i>`).join('')}</div></div>`
+}
+export function refreshDashboard(now = performance.now()) {
+  if (openKind!=='park' || now<nextDashboardUpdate) return
+  nextDashboardUpdate=now+600
+  const week=attendanceWeek(), today=week.at(-1), previous=week.at(-2)
+  const cap=visitorCapacity(ctx.grove.trees)
+  const key=JSON.stringify([week,cap])
+  if (key===metricsKey) return
+  metricsKey=key
+  const fmt=(n)=>n>0?`+${n}`:`${n}`
+  $('park-stats').innerHTML=`<div class="park-kpi"><span>오늘 입장</span><strong>${today.arrivals.toLocaleString('ko-KR')}<small>명</small></strong><em>${previous ? `어제 최종 대비 ${fmt(today.arrivals-previous.arrivals)}명` : '첫날의 기록'}</em></div>
+      <div class="park-kpi"><span>오늘 입장료 정산</span><strong>${today.gate.toLocaleString('ko-KR')}<small>원</small></strong><em>매점·기부 제외</em></div>
+      <div class="park-kpi"><span>동시 방문 수요</span><strong>${cap}<small>명</small></strong><em>날씨·평판 반영</em></div>`
+  $('park-charts').innerHTML=chart(week,'arrivals','입장객')+chart(week,'gate','입장료')
+  const top=Math.max(1,...Object.values(today.zones))
+  for (const z of ZONES.filter(z=>state.unlockedZones.includes(z.id) && !state.quietZones[z.id])) {
+    const count=today.zones[z.id] || 0
+    const el=$('sheet-body').querySelector(`[data-zone-count="${z.id}"]`)
+    if (el) el.textContent=`${count}회`
+    $('sheet-body').querySelector(`[data-zone-map="${z.id}"]`)?.setAttribute('fill-opacity',String(.18+count/top*.59))
+  }
+}
+function renderPark(body) {
+  const plans=ctx.actions.currentPlan()
+  const target=plans.find(p=>p.zone.id===selectedZone) || plans[0]
+  selectedZone=target.zone.id
+  const s=spec(target.suggested)
+  const n=state.nursery.find(n=>n.spec.id===s?.id)
+  $('sheet-title').textContent='수목원 현황'
+  $('sheet-sub').textContent='오늘의 운영일지'
+  const img=thumbs.get(s?.id)
+  body.innerHTML=`<div class="park-panel"><div class="park-kpis" id="park-stats"></div>
+    <section class="park-section"><header><b>최근 7일</b><span>오늘 · 오른쪽 끝</span></header><div class="park-charts" id="park-charts"></div></section>
+    <section class="park-section park-overview"><header><b>오늘의 발길</b><span>구역 방문 횟수</span></header>${parkMap()}
+    <div class="park-tabs">${plans.map(p=>`<button type="button" aria-pressed="${p===target}" data-park-zone="${p.zone.id}">${p.zone.ko}</button>`).join('')}</div></section>
+    <section class="park-target"><div class="park-target-portrait">${img?`<img alt="" src="${img}">`:'<span aria-hidden="true">✦</span>'}</div>
+    <div class="park-target-copy"><em>${target.zone.ko} · ${target.local.length}그루 / ${target.types}종</em><b>${s?`${s.ko} 추천`:target.reason}</b><span>${s?target.reason+' · ':''}${s?(n?(n.growth>=2?'묘목 완성':'묘목장에서 키우는 중'):state.unlockedSpecies.includes(s.id)?'씨앗 준비 가능':'씨앗 개방 필요'):pullLabel(target)}</span></div>
+    <div class="park-target-actions"><button type="button" class="btn ghost" id="park-preview">${s?'지도에서 실루엣 보기':'지도에서 보기'}</button>${s?'<button type="button" class="btn" id="park-grow">묘목장으로</button>':''}</div></section></div>`
+  body.querySelectorAll('[data-park-zone]').forEach(b=>b.onclick=()=>{ selectedZone=b.dataset.parkZone; renderPark(body); body.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true}) })
+  $('park-preview').onclick=()=>{ closeSheet(); ctx.actions.previewSite(selectedZone) }
+  if (s) $('park-grow').onclick=()=>toggleSheet('plant')
+  metricsKey=null; nextDashboardUpdate=0; refreshDashboard()
+}
+
+// ---------- nursery ----------
+const choiceSlot = (slot)=>state.nursery.find(n=>n.slot===Number(slot))
 function renderPlant(body) {
-  $('sheet-title').textContent = '심기'
+  const goals=ctx.actions.currentPlan(), choices=goals.filter(p=>p.suggested)
+  const first=choices.find(p=>p.zone.id===selectedZone) || choices[0]
+  const highlighted=id=>choices.some(p=>p.suggested===id)
+  const firstSpec=spec(first?.suggested)
+  const open=state.unlockedSpecies.includes(firstSpec?.id)
+  const goalMarkup=firstSpec?`<div class="nursery-goal"><span><b>${first.zone.ko} 추천 · ${firstSpec.ko}</b><small>${first.reason}</small></span>
+    ${!open?`<button type="button" class="btn ghost" id="nursery-unlock" ${state.money<firstSpec.cost?'disabled':''}>개방 ${won(firstSpec.cost)}</button>`:`<button type="button" class="btn ghost" data-grow="${firstSpec.id}">씨앗 심기 ${won(Math.round(firstSpec.cost*.35))}</button>`}</div>`:''
+  $('sheet-title').textContent = '묘목장'
   $('sheet-sub').textContent = `보유 ${won(state.money)}`
-  const nurseryCards = state.nursery.map((n, i) => {
-    const ready = n.growth >= 2
-    return `<div class="card" data-nursery="${i}">
-      ${thumbs.get(n.spec.id) ? `<img src="${thumbs.get(n.spec.id)}">` : '<div style="height:56px"></div>'}
-      <div class="nm">${n.spec.ko}</div>
-      <div class="lat">${GRADES[n.grade]} · ${ready ? '완성' : STAGES[Math.floor(n.growth)] + ' ' + Math.round((n.growth % 1) * 100) + '%'}</div>
-      <div class="cost">${ready ? '정원에 옮겨심기' : '키우는 중'}</div>
-    </div>`
+  const nurseryCards=state.nursery.map(n=>{
+    const ready=n.growth>=2
+    const progress=Math.min(100,Math.floor(n.growth*50))
+    const issue=nurseryIssue(n,seasonOf(state.day),weatherAt(state.day).kind==='rain')
+    return `<div class="nursery-card ${highlighted(n.spec.id)?'need-seed':''}">
+      <img alt="" src="${thumbs.get(n.spec.id)}"><div class="nursery-info"><b>${n.spec.ko}</b><span>${GRADES[n.grade]} · ${ready?'완성':'성장 '+progress+'%'}</span>${!ready?`<progress max="100" value="${progress}" aria-label="성장률"></progress>`:''}${issue?`<small>${stressNames[issue]}</small>`:''}</div>
+      <div class="nursery-actions">${ready?`<button type="button" class="btn ghost" data-nsell="${n.slot}">판매 ${won(seedlingPrice(n))}</button><button type="button" class="btn" data-transplant="${n.slot}" ${goals.some(p=>p.site)?'':'disabled'}>수목원에 심기</button>`:`<button type="button" class="btn ghost" data-nwater="${n.slot}">물 주기</button>`}</div></div>`
   }).join('')
-  const seedCards = SPECIES.filter((s) => state.unlockedSpecies.includes(s.id)).map((s) => {
-    const seedCost = Math.round(s.cost * 0.35)
-    return `<div class="card" data-seed="${s.id}">
-      ${thumbs.get(s.id) ? `<img src="${thumbs.get(s.id)}">` : '<div style="height:56px"></div>'}
-      <div class="nm">${s.ko}</div>
-      <div class="lat">${s.hint}</div>
-      <div class="cost">씨앗 ${won(seedCost)}</div>
-      <button class="btn ghost" data-seed-all="${s.id}" style="margin-top:6px;font-size:11px;padding:4px 8px">빈 상자에 모두 심기</button>
-    </div>`
+  const seedCards = SPECIES.filter(s=>state.unlockedSpecies.includes(s.id)).sort((a,b)=>Number(highlighted(b.id))-Number(highlighted(a.id))).map(s=>{
+    const seedCost=Math.round(s.cost*.35)
+    return `<div class="card ${highlighted(s.id)?'need-seed':''}"><img alt="" src="${thumbs.get(s.id)}"><div class="nm">${s.ko}</div><div class="lat">${highlighted(s.id)?'✦ 수목원 추천':s.hint}</div>
+      <button class="btn ghost seed-action" data-grow="${s.id}">씨앗 ${won(seedCost)}</button>
+      <button class="btn ghost seed-action" data-seed-all="${s.id}">빈 상자에 모두</button></div>`
   }).join('')
-  body.innerHTML = `
-    <p style="font:500 12px 'Noto Sans KR';color:var(--ink-soft);margin-bottom:8px">묘목장 (자란 묘목을 눌러 정원에 옮겨심기)</p>
-    <div class="cards" style="margin-bottom:14px">${nurseryCards || '<p style="grid-column:1/-1;font:400 12px \'Noto Sans KR\';color:var(--ink-soft);padding:10px 0">비어 있습니다. 아래에서 씨앗을 골라 묘목장에 심으세요.</p>'}</div>
-    <p style="font:500 12px 'Noto Sans KR';color:var(--ink-soft);margin-bottom:8px">씨앗 주머니 (묘목장 빈 상자에 자동으로 심김)</p>
-    <div class="cards">${seedCards}</div>`
-  body.querySelectorAll('[data-seed]').forEach((el) => {
-    el.onclick = () => {
-      const s = spec(el.dataset.seed)
-      const freeBed = ctx.beds.findIndex((_, i) => !state.nursery.some((n) => n.slot === i))
-      if (freeBed < 0) return toast('묘목장이 가득 찼습니다')
-      if (plantSeed(freeBed, s.id)) {
-        toast(`묘목장에 ${s.ko} 씨앗을 심었습니다`)
-        ctx.actions.refreshNursery()
-        rerenderIfOpen()
-      } else toast('자금이 부족합니다')
-    }
+  body.innerHTML=`${goalMarkup}<h3 class="nursery-heading">키우는 묘목 <span>${state.nursery.length} / ${ctx.beds.length}</span></h3>
+    <div class="nursery-list">${nurseryCards || '<p class="nursery-empty">아래에서 씨앗을 골라 묘목을 키워 보세요.</p>'}</div>
+    <h3 class="nursery-heading">씨앗 주머니</h3><div class="cards">${seedCards}</div>`
+  const unlock=$('nursery-unlock')
+  if (unlock) unlock.onclick=()=>{
+    if (state.money<firstSpec.cost || state.unlockedSpecies.includes(firstSpec.id)) return
+    state.money-=firstSpec.cost; state.unlockedSpecies.push(firstSpec.id)
+    toast(`${firstSpec.ko} 씨앗을 개방했습니다`); ctx.actions.save(); rerenderIfOpen()
+  }
+  const after=()=>{ctx.actions.refreshNursery(); ctx.actions.save(); rerenderIfOpen()}
+  body.querySelectorAll('[data-grow]').forEach(b=>b.onclick=()=>{
+    const slot=ctx.beds.findIndex((_,i)=>!choiceSlot(i))
+    if (slot<0) return toast('묘목장이 가득 찼습니다')
+    const n=plantSeed(slot,b.dataset.grow)
+    if (!n) return toast('자금이 부족합니다')
+    toast(`묘목장에 ${n.spec.ko} 씨앗을 심었습니다`); after()
   })
-  body.querySelectorAll('[data-seed-all]').forEach((el) => {
-    el.onclick = (e) => {
-      e.stopPropagation()
-      const s = spec(el.dataset.seedAll)
-      const n = plantAllBeds(s.id, ctx.beds.length)
-      if (n > 0) {
-        toast(`${s.ko} 씨앗 ${n}개를 모두 심었습니다`)
-        ctx.actions.refreshNursery()
-        rerenderIfOpen()
-      } else toast(state.nursery.length >= ctx.beds.length ? '묘목장이 가득 찼습니다' : '자금이 부족합니다')
-    }
+  body.querySelectorAll('[data-seed-all]').forEach(b=>b.onclick=()=>{
+    const s=spec(b.dataset.seedAll), count=plantAllBeds(s.id,ctx.beds.length)
+    if (!count) return toast(state.nursery.length>=ctx.beds.length?'묘목장이 가득 찼습니다':'자금이 부족합니다')
+    toast(`${s.ko} 씨앗 ${count}개를 심었습니다`); after()
   })
-  body.querySelectorAll('[data-nursery]').forEach((el) => {
-    el.onclick = () => {
-      const n = state.nursery[Number(el.dataset.nursery)]
-      if (!n) return
-      if (n.growth < 2) return toast('아직 자라는 중입니다')
-      closeSheet()
-      setPlantMode(n)
-    }
+  body.querySelectorAll('[data-nwater]').forEach(b=>b.onclick=()=>{
+    const n=choiceSlot(b.dataset.nwater)
+    if (!n) return
+    waterSeedling(n); toast(`${n.spec.ko} 묘목에 물을 줬습니다`); after()
+  })
+  body.querySelectorAll('[data-nsell]').forEach(b=>b.onclick=()=>{
+    const n=choiceSlot(b.dataset.nsell)
+    if (!n || n.growth<2) return
+    const p=sellSeedling(n); toast(`${n.spec.ko} 묘목 판매 +${won(p)}`); after()
+  })
+  body.querySelectorAll('[data-transplant]').forEach(b=>b.onclick=()=>{
+    if (ctx.actions.plantFromNursery(choiceSlot(b.dataset.transplant))) closeSheet()
   })
 }
+export function rerenderNursery() { if (openKind==='plant') renderPlant($('sheet-body')); else if(openKind==='park') renderPark($('sheet-body')) }
 
-// ---------- planting mode ----------
-let plantTarget = null
-export function setPlantMode(n) {
-  plantTarget = n
-  const b = $('plant-banner')
-  if (n) {
-    $('plant-label').textContent = `${n.spec.ko} · ${GRADES[n.grade]} — 심을 구역을 누르세요`
-    b.classList.add('on')
-  } else b.classList.remove('on')
-}
-export function getPlantTarget() { return plantTarget }
-
-// ---------- facility placement mode (매점/카페 위치를 탭으로 지정) ----------
+// ---------- facility placement mode ----------
 let placeTarget = null
 const PLACE_LABEL = { shop: '매점을 놓을 자리를 누르세요 (산책로 근처, 6,000원)', cafe: '카페를 놓을 자리를 누르세요 (산책로 근처, 15,000원)' }
 export function setPlaceMode(kind) {
   placeTarget = kind
   const b = $('plant-banner')
-  if (kind) { $('plant-label').textContent = PLACE_LABEL[kind]; b.classList.add('on') }
-  else if (!plantTarget) b.classList.remove('on')
+  if (kind) { ctx.actions.clearSitePreview(); $('plant-label').textContent = PLACE_LABEL[kind]; b.classList.add('on') }
+  else b.classList.remove('on')
 }
 export function getPlaceTarget() { return placeTarget }
-export function tryPlantAt(x, z) {
-  if (!plantTarget) return false
-  const zn = ctx.actions.zoneAt(x, z)
-  if (!zn) { toast('심을 수 있는 구역이 아닙니다'); return true }
-  ctx.actions.plantFromNursery(plantTarget, zn, x, z)
-  plantTarget = null
-  $('plant-banner').classList.remove('on')
-  return true
-}
 
 // ---------- 도감 ----------
 function renderComp(body) {

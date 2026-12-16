@@ -1,3 +1,5 @@
+import { parkPlan, selectTransplant, zonePull } from './park-plan.js'
+import { createParkMarker } from './park-marker.js'
 import { getHealth, nurseryIssue } from './forest-health.js'
 import { createSeasonParticles } from './season-particles.js'
 import { PILOT_ZONE, BUTTERFLY, CROW, wildlifeName, butterflyHabitat, crowHabitat, habitatStatus, seasonalHabitat, SQUIRREL, squirrelHabitat } from './ecology-rules.js'
@@ -11,7 +13,7 @@ import { buildWorld, zoneAt, ZONES, NURSERY, PATHS, ENTRANCE, tintGround, PLOT }
 import { groundHeight } from './world-forest.js'
 import {
   state, spec, seasonOf, seasonBlend, tick, autoTick, visitorCapacity, visitorVisit, zoneAppeal,
-  save, load, applySave, DAY_SECONDS, takeSeedling, plantSeed, checkCompRewards, recordWildlife,
+  save, load, applySave, DAY_SECONDS, takeSeedling, plantSeed, checkCompRewards, recordWildlife, noteAttendance,
 } from './sim.js'
 import { VisitorSystem } from './visitors.js'
 import { loadScaled } from './assets.js'
@@ -125,7 +127,6 @@ function updateCamera(dt) {
     if (!pt) return
     const pk = UI.getPlaceTarget()
     if (pk) { tryPlaceAt(pk, pt.x, pt.z); return }
-    if (UI.getPlantTarget()) { UI.tryPlantAt(pt.x, pt.z); return }
     const lim = world.radius * 1.2
     cam.tx = Math.max(-lim, Math.min(lim, pt.x))
     cam.tz = Math.max(-lim, Math.min(lim, pt.z))
@@ -242,16 +243,53 @@ function addBenches(zoneId) {
 }
 
 
-function plantFromNursery(n, zn, x, z) {
-  takeSeedling(n)
-  const rec = grove.add(n.spec, 0, x, z, state.day)
-  rec.zoneId = zn.id
-  rec.y = groundHeight(x, z)
+let marker, planKey, planCache
+function currentPlan() {
+  const key=[grove.trees.length,state.unlockedZones.join(''),state.unlockedSpecies.join(','),JSON.stringify(state.quietZones)].join('|')
+  if (planKey!==key) {
+    planKey=key
+    planCache=parkPlan({zones:ZONES,trees:grove.trees,trail:PATHS.trail,obstacles:Object.values(BENCHES).flat(),radius:world.radius,
+      unlockedZones:state.unlockedZones,unlockedSpecies:state.unlockedSpecies,species:SPECIES,quietZones:state.quietZones})
+  }
+  return planCache
+}
+function focusPark(x,z) {
+  cam.tx=x; cam.tz=z; cam.dist=innerWidth<600 ? 35 : 26; cam.pitch=.59
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) { cam.fx=x; cam.fz=z }
+}
+function previewSite(id) {
+  const target=currentPlan().find(p=>p.zone.id===id)
+  if (!target) return
+  if (!target.suggested || !target.site) {
+    marker.clear()
+    const r=target.zone.rect
+    return focusPark((r.x0+r.x1)/2,(r.z0+r.z1)/2)
+  }
+  UI.setPlaceMode(null)
+  marker.show({...target.site,id},spec(target.suggested),false)
+  focusPark(target.site.x,target.site.z)
+}
+function plantFromNursery(n) {
+  if (!state.nursery.includes(n) || n.growth<2) return false
+  const target=selectTransplant(currentPlan(),n.spec.id)
+  if (!target) { UI.toast('열린 구역에 이식할 자리가 없어요. 묘목은 그대로 남아 있습니다.'); return false }
+  const {zone:zn,site:{x,z}}=target
+  const before=visitorCapacity(grove.trees)
+  // A finished nursery tree starts as a young tree, not from seed again.
+  const rec=grove.add(n.spec,1,x,z,state.day-STAGE_DAYS[0])
+  rec.zoneId=zn.id
+  rec.y=groundHeight(x,z)
   grove._flush(rec.slot)
+  takeSeedling(n)
   state.stats.planted++
-  UI.toast(`${zn.ko}에 ${n.spec.ko}를 심었습니다`)
-  UI.rerenderIfOpen()
+  const after=visitorCapacity(grove.trees)
+  UI.setPlaceMode(null)
+  marker.show({x,z},n.spec,true)
+  focusPark(x,z)
+  UI.toast(`${zn.ko}에 ${n.spec.ko} 이식 완료${target.quiet ? ' · 조용한 서식지' : after>before ? ` · 동시 방문 수요 ${before} → ${after}명` : ' · 이 구역의 산책 매력이 올랐어요'}`)
   refreshNursery()
+  if (!TEST) save(grove)
+  return true
 }
 
 // ---------- thumbnails ----------
@@ -339,11 +377,14 @@ async function boot() {
     refreshNursery()
   }
 
+  marker=createParkMarker(scene,camera)
   UI.initUI({
     grove,
     beds: world.beds,
     actions: {
-      zoneAt: (x, z) => zoneAt(x, z, state.unlockedZones),
+      currentPlan,
+      previewSite,
+      clearSitePreview: () => { if (marker.previewedZone()) marker.clear() },
       plantFromNursery,
       refreshNursery,
       addBuilding,
@@ -399,17 +440,10 @@ async function boot() {
   if (TEST && PARAMS.has('health') && PARAMS.has('insects'))
     state.forestHealth.A.issue = 'insects'
   if (DAY_OVERRIDE !== null) state.day = Number(DAY_OVERRIDE)
-  if (PARAMS.has('plant')) {
-    // simulate the full tap-to-plant path: pick the first 완성 seedling, plant at zone A centre
-    setTimeout(() => {
-      const n = state.nursery.find((x) => x.growth >= 2)
-      if (n) {
-        UI.setPlantMode(n)
-        const zr = ZONES[0].rect
-        UI.tryPlantAt((zr.x0 + zr.x1) / 2, (zr.z0 + zr.z1) / 2)
-      }
-    }, 1200)
-  }
+  if (TEST && PARAMS.has('plant')) setTimeout(() => {
+    const n=state.nursery.find(x=>x.growth>=2)
+    if (n) plantFromNursery(n)
+  },1200)
   if (PARAMS.has('lineup')) {
     // asset-review hook: one of each visitor model in a row at the gate
     const { VISITOR_MODELS, loadScaledWithAnims } = await import('./assets.js')
@@ -423,7 +457,7 @@ async function boot() {
     cam.dist = 15; cam.pitch = 0.14
   }
   if (SHEET) setTimeout(() => {
-    ({ plant: document.getElementById('nav-plant'), comp: document.getElementById('nav-comp'), mgmt: document.getElementById('nav-mgmt') })[SHEET].click()
+    ({ plant: document.getElementById('nav-plant'), comp: document.getElementById('nav-comp'), mgmt: document.getElementById('nav-mgmt'), park: document.getElementById('nav-park') })[SHEET]?.click()
   }, 800)
   loop()
 }
@@ -462,13 +496,17 @@ function testScenario() {
 let spawnTimer = 0
 function spawnVisitor() {
   const open = ZONES.filter((z) => state.unlockedZones.includes(z.id) && !state.quietZones[z.id])
-  if (!open.length) { visitors.spawn([]); return }
-  const picks = [open[Math.floor(Math.random() * open.length)]]
+  const pick=(zones)=>{
+    const weighted=zones.map(z=>zonePull(grove.trees,z.id,seasonOf(state.day)))
+    let r=Math.random()*weighted.reduce((a,b)=>a+b,0)
+    return zones.find((_,i)=>(r-=weighted[i])<0) || zones.at(-1)
+  }
+  const picks = open.length ? [pick(open)] : []
   if (open.length > 1 && Math.random() < 0.5) {
     const other = open.filter((z) => z !== picks[0])
-    picks.push(other[Math.floor(Math.random() * other.length)])
+    picks.push(pick(other))
   }
-  visitors.spawn(picks)
+  visitors.spawn(picks).then(v=>{ if (v) noteAttendance('arrivals',1) })
 }
 function tickVisitorFlow(dt, weather) {
   spawnTimer -= dt
@@ -477,11 +515,12 @@ function tickVisitorFlow(dt, weather) {
   const open = dayFrac > 0.15 && dayFrac < 0.85
   if (open && state.speed > 0 && visitors.list.length < cap && spawnTimer <= 0) {
     spawnVisitor()
-    spawnTimer = (2.5 + Math.random() * 3) / weatherAttendance(weather.kind)
+    spawnTimer = (2.5 + Math.random() * 3) / (weatherAttendance(weather.kind)*Math.min(1.7,1+Math.max(0,cap-4)*.07))
   }
   visitors.update(dt)
   for (const v of visitors.drainFinished()) {
-    const { spend, sat } = visitorVisit(grove.trees, v.visited, weather.kind)
+    const { spend, sat, gate } = visitorVisit(grove.trees, v.visited, weather.kind)
+    noteAttendance('gate',gate)
     state.money += spend
     state.totalEarned += spend
     state.totalVisitors++
@@ -527,6 +566,7 @@ function loop() {
     for (const r of checkCompRewards())
       UI.toast(`도감 ${r.label} 보상 +${r.money.toLocaleString()}원${r.rep ? ` · 평판 +${r.rep}` : ''}${r.title ? ` · 칭호 '${r.title}'` : ''}`)
     const did = autoTick(null, world.beds)
+    if (events.length || did.length) UI.rerenderNursery()
     for (const d of did) UI.toast('[위임] ' + d)
     if (did.length) refreshNursery()
     refreshNursery()
@@ -535,6 +575,7 @@ function loop() {
   tickVisitorFlow(sdt, weather)
   // zone reactions: appeal decides ♡ or a grey grumble over the visitor's head
   for (const { v, zoneId } of visitors.drainReactions()) {
+    noteAttendance('zone',zoneId)
     const a = zoneAppeal(zoneId, grove.trees)
     if (a >= 4) { visitors.react(v, 'yes'); bubbles.push({ v, el: makeBubble('♥', '#e2607a'), until: now + 2500 }) }
     else if (a <= 1.5) { visitors.react(v, 'no'); bubbles.push({ v, el: makeBubble('…', '#8a8f98'), until: now + 2500 }) }
@@ -564,13 +605,6 @@ function loop() {
   }
   world.grass.userData.snow = weather.snow
 
-  // zone highlight while planting
-  const planting = !!UI.getPlantTarget()
-  for (const z of ZONES) {
-    const m = world.zoneMeshes[z.id]
-    m.material.opacity = planting && state.unlockedZones.includes(z.id) ? 0.22 : 0
-  }
-
   // fog breathes with camera distance so overviews stay readable
   const fogF = Math.max(0.6, cam.dist / 110)
   scene.fog.near = world.radius * 0.75 * fogF
@@ -591,6 +625,8 @@ function loop() {
   }
 
   updateCamera(dt)
+  marker.update(now)
+  UI.refreshDashboard(now)
   const wetHabitat = recentRain(state.day)
   if (now >= nextHabitatReview) {
     nextHabitatReview = now + 350
