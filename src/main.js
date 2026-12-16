@@ -1,3 +1,4 @@
+import { getHealth, nurseryIssue } from './forest-health.js'
 import { createSeasonParticles } from './season-particles.js'
 import { PILOT_ZONE, BUTTERFLY, CROW, wildlifeName, butterflyHabitat, crowHabitat, habitatStatus, seasonalHabitat } from './ecology-rules.js'
 import { createEcologyView, createHabitatView } from './ecology-view.js'
@@ -330,7 +331,7 @@ async function boot() {
     }
     for (const n of nursery) {
       const s = spec(n.spec)
-      state.nursery.push({ slot: n.slot, spec: s, grade: n.grade, growth: n.growth, moist: n.moist })
+      state.nursery.push({ slot: n.slot, spec: s, grade: n.grade, growth: n.growth, moist: n.moist, pest: n.pest || 0 })
     }
     if (state.buildings.shop) addBuilding('shop', state.buildings.shop)
     if (state.buildings.cafe) addBuilding('cafe', state.buildings.cafe)
@@ -361,6 +362,13 @@ async function boot() {
     const rec = grove.add(spec('cherry'), 2, x, zz, -35)
     rec.zoneId = z.id; rec.y = groundHeight(x, zz); grove._flush(rec.slot)
     cam.tx = cam.fx = x; cam.tz = cam.fz = zz; cam.dist = 17; cam.pitch = 0.37
+    if (PARAMS.has('health')) {
+      state.forestHealth.A = {score:68,issue:'storm',careDay:-1}
+      state.speed=0
+      state.unlockedSpecies.push('cherry')
+      const n=plantSeed(0,'cherry'); n.moist=.17; n.pest=.6
+      refreshNursery()
+    }
     if (PARAMS.has('eagle')) { cam.dist = 47; cam.pitch = .44; cam.tz = cam.fz = zz - 5 }
     if (PARAMS.has('habitat')) {
       const tree = grove.add(spec('oak'), 2, x + 5, zz - 2, -35)
@@ -387,6 +395,8 @@ async function boot() {
     cam.tx = cam.fx = ENTRANCE.x; cam.tz = cam.fz = ENTRANCE.z - 8
     cam.dist = Number(PARAMS.get('dist') || 26); cam.pitch = 0.35
   }
+  if (TEST && PARAMS.has('health') && PARAMS.has('insects'))
+    state.forestHealth.A.issue = 'insects'
   if (DAY_OVERRIDE !== null) state.day = Number(DAY_OVERRIDE)
   if (PARAMS.has('plant')) {
     // simulate the full tap-to-plant path: pick the first 완성 seedling, plant at zone A centre
@@ -583,6 +593,21 @@ function loop() {
   const wetHabitat = recentRain(state.day)
   if (now >= nextHabitatReview) {
     nextHabitatReview = now + 350
+    let anchors = new Set()
+    for (const id of state.unlockedZones) {
+      const anchor = grove.trees.find(t => t.zoneId === id && t.stage >= 1)
+      if (anchor) anchors.add(anchor)
+    }
+    for (const rec of grove.trees) {
+      const issue = getHealth(state,rec.zoneId).issue
+      const condition = anchors.has(rec) ? issue === 'storm' ? 'storm' : issue === 'fire' ? 'charred' : issue === 'insects' ? 'insects' : weather.snow>.65 ? 'snow' : '' : ''
+      grove.setCondition(rec,condition)
+      grove.setStressTint(rec,issue)
+    }
+    for (const rec of nurseryGrove.trees) {
+      const n = state.nursery.find(n => n.slot===rec.nurserySlot)
+      if(n) nurseryGrove.setStressTint(rec,nurseryIssue(n,k,weather.kind==='rain'))
+    }
     habitatView(Object.fromEntries(state.unlockedZones.map(id => [id, habitatStatus(grove.trees,id,state.quietZones[id],wetHabitat)])), weather.kind, groundHeight)
   }
   seasonParticles(k, grove.trees, cam.fx, cam.fz, sdt)

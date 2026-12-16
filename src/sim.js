@@ -1,3 +1,4 @@
+import { careForest, getHealth, nurseryStress, tickForestHealth, updateNurseryStress } from './forest-health.js'
 import { weatherAt, weatherAttendance } from './weather.js'
 // Game state, time, seasons, nursery, economy, visitors, automation, save.
 import { SPECIES, STAGE_DAYS } from './trees.js'
@@ -30,6 +31,8 @@ export const state = {
   stats: { sold: 0, planted: 0, ordersDone: 0 },
   orders: [], // {id, specId, grade, qty, daysLeft, reward}
   quietZones: {},
+  forestHealth: {},
+  lastEcologyDay: -1,
   wildlife: [], // observations with species, zone and in-game day
   compRewards: [], // claimed 도감 milestone ids
   visitors: [],
@@ -103,10 +106,10 @@ export function takeSeedling(n) {
 
 // grade rises at growth milestones if moisture was kept up
 function tickNursery(dtDays, events) {
+  const setting = nurseryStress(state, state.nursery)
   for (const n of [...state.nursery]) {
-    n.moist = Math.max(0, n.moist - dtDays * 0.55)
+    const stress = updateNurseryStress(n, dtDays, setting)
     const wasStage = Math.floor(n.growth)
-    const stress = n.moist < 0.25
     n.growth = Math.min(2, n.growth + dtDays / 5 * (stress ? 0.4 : 1))
     const nowStage = Math.floor(n.growth)
     if (nowStage > wasStage && n.grade < 2 && !stress) {
@@ -156,7 +159,7 @@ export function fulfillOrder(o) {
 // appeal per zone: sum of tree appeal weighted by maturity
 export function zoneAppeal(zoneId, trees) {
   let a = 0
-  for (const t of trees) if (t.zoneId === zoneId) a += t.spec.appeal * (t.stage + 1)
+  for (const t of trees) if (t.zoneId === zoneId) a += t.spec.appeal * (t.stage + 1) * (.55 + .45*getHealth(state,zoneId).score/100)
   return a
 }
 
@@ -201,6 +204,7 @@ export function visitorVisit(trees, visitedZoneIds, weather = weatherAt(state.da
 export function tick(dtDays, trees) {
   const events = []
   state.day += dtDays
+  tickForestHealth(state,trees,state.day)
   tickNursery(dtDays, events)
   tickOrders(dtDays, events)
   // order board refills slowly
@@ -218,6 +222,7 @@ export function tick(dtDays, trees) {
 }
 
 // ---------- bulk / watering helpers ----------
+export const restoreForest = (id) => careForest(state,id)
 export function waterSeedling(n) { n.moist = 1 }
 export function waterAll() {
   let c = 0
@@ -286,7 +291,7 @@ export function save(grove) {
     trees: grove.trees.map((t) => ({
       spec: t.spec.id, stage: t.stage, x: t.x, z: t.z, zoneId: t.zoneId, plantedDay: t.plantedDay,
     })),
-    nursery: state.nursery.map((n) => ({ slot: n.slot, spec: n.spec.id, grade: n.grade, growth: n.growth, moist: n.moist })),
+    nursery: state.nursery.map((n) => ({ slot: n.slot, spec: n.spec.id, grade: n.grade, growth: n.growth, moist: n.moist, pest: n.pest || 0 })),
   }
   delete data.visitors
   localStorage.setItem(KEY, JSON.stringify(data))
@@ -304,6 +309,7 @@ export function applySave(data) {
   const { trees, nursery, ...rest } = data
   Object.assign(state, rest)
   if (!Array.isArray(state.wildlife)) state.wildlife = []
+  if (!state.forestHealth || typeof state.forestHealth !== 'object') state.forestHealth = {}
   if (!state.quietZones || typeof state.quietZones !== 'object') state.quietZones = {}
   if (typeof state.auto !== 'object' || state.auto === null)
     state.auto = { on: Boolean(state.auto), water: true, plant: true, sell: true }

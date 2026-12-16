@@ -1,11 +1,12 @@
+import { getHealth, nurseryIssue, stressNames, stressHints } from './forest-health.js'
 import { BUTTERFLY, CROW, RABBIT, EAGLE, PILOT_ZONE, wildlifeName, habitatStatus } from './ecology-rules.js'
-import { weatherLabel, recentRain } from './weather.js'
+import { weatherLabel, weatherAt, recentRain } from './weather.js'
 // HUD, sheets (심기/도감/경영), toasts, planting banner.
 import { SPECIES, STAGES } from './trees.js'
 import { ZONES } from './world.js'
 import {
   state, spec, zone, SEASONS, yearOf, dayOfSeason, GRADES, COMP_REWARDS,
-  plantSeed, sellSeedling, fulfillOrder, visitorCapacity,
+  plantSeed, sellSeedling, fulfillOrder, visitorCapacity, restoreForest, seasonOf,
   waterSeedling, waterAll, plantAllBeds, sellReady,
 } from './sim.js'
 
@@ -209,7 +210,8 @@ function renderMgmt(body) {
         return `<div class="mrow"><div class="rowline"><h3>${n.spec.ko} · ${GRADES[n.grade]}</h3>
           <span><button class="btn ghost" data-water="${i}" ${n.moist > 0.95 ? 'disabled' : ''}>물 주기</button>
           <button class="btn ghost" data-sell="${i}">${won(price)}에 판매</button></span></div>
-          <p>수분 ${Math.round(n.moist * 100)}% · 성장 ${Math.round(n.growth / 2 * 100)}%</p></div>`
+          <p>수분 ${Math.round(n.moist * 100)}% · 성장 ${Math.round(n.growth / 2 * 100)}%</p>
+          ${(() => { const issue=nurseryIssue(n,seasonOf(state.day),weatherAt(state.day).kind==='rain'); return issue ? `<p class="stress-note">${stressNames[issue]} · ${issue==='drought'?'물을 주세요.':'다른 수종을 섞어 심으면 회복합니다.'}</p>` : '' })()}</div>`
       }).join('')
     : '<p style="font:400 12px \'Noto Sans KR\';color:var(--ink-soft);padding:8px 2px">묘목장이 비어 있습니다.</p>'
   body.innerHTML = `
@@ -223,8 +225,9 @@ function renderMgmt(body) {
       <p>계절 관찰: 맑은 가을 4~9일에는 하늘을, 겨울에 눈이 쌓이면 산책로 주변 발자국을 살펴보세요.</p>
       <p>조용한 구역에는 손님이 새로 들르지 않고 산책로만 지나갑니다. 수목이 모이면 새가 찾아옵니다.</p>
       ${ZONES.filter(z => state.unlockedZones.includes(z.id)).map(z => {
-        const h = habitatStatus(ctx.grove.trees, z.id, state.quietZones[z.id], recentRain(state.day))
-        return `<div class="habitat-zone"><div class="rowline"><strong>${z.ko}</strong><button class="btn ghost" data-quiet="${z.id}" aria-pressed="${h.quiet}">${h.quiet ? '조용한 구역 해제' : '조용한 구역 지정'}</button></div><p>성목 ${h.mature.length}그루 · ${h.diversity}종 · 습도 ${h.moisture}%</p></div>`
+        const h = habitatStatus(ctx.grove.trees, z.id, state.quietZones[z.id], recentRain(state.day)), health=getHealth(state,z.id)
+        return `<div class="habitat-zone"><div class="rowline"><strong>${z.ko}</strong><button class="btn ghost" data-quiet="${z.id}" aria-pressed="${h.quiet}">${h.quiet ? '조용한 구역 해제' : '조용한 구역 지정'}</button></div><p>성목 ${h.mature.length}그루 · ${h.diversity}종 · 습도 ${h.moisture}% · 숲 건강 ${health.score}%</p>
+          ${health.issue ? `<p class="stress-note">${stressNames[health.issue]} · ${stressHints[health.issue]}</p><button class="btn ghost" data-restore-forest="${z.id}" ${health.careDay===Math.floor(state.day)?'disabled':''}>${{drought:'물 주기',insects:'피해 관리',storm:'산책로 정리',fire:'복원 작업'}[health.issue]}</button>` : ''}</div>`
       }).join('')}
     </div>
     <div class="mrow"><h3>입장료 <span class="val">${won(state.admission)}</span></h3>
@@ -258,6 +261,10 @@ function renderMgmt(body) {
         <button class="btn ghost" id="m-sell-ready" ${state.nursery.some((n) => n.growth >= 2) ? '' : 'disabled'}>완성 묘목 모두 판매</button>
       </div>${sellRows}</div>
   `
+  body.querySelectorAll('[data-restore-forest]').forEach(btn => btn.onclick = () => {
+    if (!restoreForest(btn.dataset.restoreForest)) return
+    ctx.actions.save(); toast('숲이 회복되고 있습니다'); rerenderIfOpen()
+  })
   body.querySelectorAll('[data-quiet]').forEach(btn => btn.onclick = () => {
     const id = btn.dataset.quiet
     state.quietZones[id] = !state.quietZones[id]

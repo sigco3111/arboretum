@@ -45,11 +45,11 @@ const EVERGREEN_FORMS = new Set(['pine', 'needle', 'scale'])
 const cache = new Map()
 export const TREE_COUNT = () => cache.size
 
-export function buildModel(spec, stage, seed = 7, bareBloom = false) {
-  const key = spec.id + '|' + stage + (bareBloom ? '|leaves' : '')
+export function buildModel(spec, stage, seed = 7, bareBloom = false, condition = '') {
+  const key = spec.id + '|' + stage + (bareBloom ? '|leaves' : '') + (condition ? `|${condition}` : '')
   if (cache.has(key)) return cache.get(key)
   const recipe = stageRecipe(spec.name, seed, stage)
-  const tree = createTree({ ...recipe, ...(bareBloom ? { organ: 'none' } : {}), resolution: 128 })
+  const tree = createTree({ ...recipe, ...(bareBloom ? { organ: 'none' } : {}), ...(condition && condition !== 'insects' ? { habit: condition } : {}), resolution: 128 })
   const p = tree.parameters
   const entry = {
     tree,
@@ -70,6 +70,20 @@ export function buildModel(spec, stage, seed = 7, bareBloom = false) {
     // heuristic fallback: second child is foliage
     entry.barkMat = tree.children[0]?.material
     entry.leafMat = tree.children[1]?.material || entry.barkMat
+  }
+  if (condition === 'insects' && entry.leafMat?.map) {
+    const material = entry.leafMat, baseHook = material.onBeforeCompile
+    const baseKey = material.customProgramCacheKey.bind(material)
+    material.onBeforeCompile = (shader, renderer) => {
+      baseHook.call(material, shader, renderer)
+      shader.fragmentShader = shader.fragmentShader.replace('#include <alphatest_fragment>', `
+        #ifdef USE_MAP
+          vec2 uvBite = fract(vMapUv * vec2(88.0, 39.0));
+          if (distance(uvBite, vec2(.47,.54)) < .17) diffuseColor.a *= .06;
+        #endif
+        #include <alphatest_fragment>`)
+    }
+    material.customProgramCacheKey = () => baseKey() + '|ecology-insect-bites'
   }
   cache.set(key, entry)
   return entry
@@ -163,11 +177,11 @@ export class Grove {
     this._p = new T.Vector3()
     this._nextId = 1
   }
-  _slotFor(spec, stage) {
+  _slotFor(spec, stage, condition = '') {
     const bareBloom = this.seasonal && spec.id === 'cherry' && (stage === 0 || !this.bloom)
-    const key = spec.id + '|' + stage + (bareBloom ? '|leaves' : '')
+    const key = spec.id + '|' + stage + (bareBloom ? '|leaves' : '') + (condition ? `|${condition}` : '')
     if (this.slots.has(key)) return this.slots.get(key)
-    const model = buildModel(spec, stage, 7, bareBloom)
+    const model = buildModel(spec, stage, 7, bareBloom, condition)
     const meshes = []
     for (const src of model.tree.children) {
       if (!src.isMesh) continue
@@ -178,6 +192,7 @@ export class Grove {
       if (src.customDepthMaterial) im.customDepthMaterial = src.customDepthMaterial
       im.instanceMatrix.setUsage(T.DynamicDrawUsage)
       this.scene.add(im)
+      im.userData.ecoLeaf = src.name === 'leaf' || src.material === model.leafMat
       meshes.push(im)
     }
     const slot = { key, meshes, model, records: [] }
@@ -223,10 +238,21 @@ export class Grove {
     }
     rec.spec = spec
     rec.stage = stage
-    const slot = this._slotFor(spec, stage)
+    const slot = this._slotFor(spec, stage, rec.condition)
     rec.slot = slot
     slot.records.push(rec)
     this._flush(slot)
+  }
+  setCondition(rec, condition) {
+    if ((rec.condition || '') === condition) return
+    rec.condition = condition
+    this._moveToSlot(rec,rec.spec,rec.stage)
+  }
+  setStressTint(rec, issue) {
+    if (rec.stressTint === issue && rec.tintSlot === rec.slot && rec.tintIndex === rec.slotIdx) return
+    rec.stressTint=issue; rec.tintSlot=rec.slot; rec.tintIndex=rec.slotIdx
+    const c = new T.Color(issue==='drought'?0xc69461:issue==='insects'?0xd2c47c:0xffffff)
+    for (const mesh of rec.slot.meshes) if (mesh.userData.ecoLeaf) { mesh.setColorAt(rec.slotIdx,c); mesh.instanceColor.needsUpdate=true }
   }
   setStage(rec, stage) {
     if (rec.stage === stage) return
