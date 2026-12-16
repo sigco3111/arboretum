@@ -44,8 +44,9 @@ test('public diversity earns higher attendance than duplicates; quiet trees do n
   assert.ok(visitorCapacity(varied,'rain')<cap)
   state.quietZones.A=true
   assert.equal(visitorCapacity(varied,'clear'),empty)
+  const normalIncomeRate=state.admission/visitorInterval(empty,'clear',.5)
   state.admission=5000
-  assert.ok(5000/visitorInterval(empty,'clear',.5) < 1000/visitorInterval(empty,'clear',.5))
+  assert.ok(state.admission/visitorInterval(empty,'clear',.5) < normalIncomeRate)
 })
 
 test('automation keeps recommended stock, avoids unfillable orders and keeps a cash reserve', () => {
