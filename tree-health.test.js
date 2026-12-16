@@ -27,7 +27,8 @@ test('fire warns about one tree, gives time to tend, and does not wipe out the s
   assert.equal(day(state,trees,57).length,0)
   assert.equal(day(state,trees,58).length,0)
   assert.equal(day(state,trees,59).length,0)
-  assert.equal(day(state,trees,60)[0].type,'dead')
+  assert.equal(day(state,trees,60).length,0)
+  assert.equal(day(state,trees,61)[0].type,'dead')
   assert.equal(trees.filter(t=>t.dead).length,1)
   assert.equal(injured.vitality,0)
 })
@@ -68,4 +69,18 @@ test('old save rows and new risk/habitat states survive export-import', () => {
   assert.deepEqual(parseSaveFile(format(data),8,100).trees,data.trees)
   data.trees[0].vitality = -2
   assert.throws(()=>parseSaveFile(format(data),8,100),/data/)
+})
+
+
+test('a lone tree takes no lethal fire hit; one last-day care saves a warning tree', () => {
+  const single=game(), lone=[tree()]
+  assert.equal(day(single,lone,57).length,0)
+  for(let d=58;d<=62;d++) day(single,lone,d)
+  assert.ok(!lone[0].dead && !lone[0].risk)
+  const state=game(), trees=[tree('oak'),tree('pine')]
+  const [{rec}]=day(state,trees,57)
+  for(let d=58;d<=60;d++) day(state,trees,d)
+  assert.equal(rec.vitality,12)
+  assert.ok(careTree(state,rec)); assert.ok(!rec.risk)
+  day(state,trees,61); assert.ok(!rec.dead)
 })
