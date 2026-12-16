@@ -1,6 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { state, spec, plantSeed, tick, seedlingPrice, sellSeedling, fulfillOrder, orderPayout, visitorCapacity, visitorInterval, visitorVisit, collectAdmission, attendanceWeek, autoTick, resetAutoPlantClock } from './src/sim.js'
+import { parseSaveFile } from './src/save-files.js'
+import { snapshot, newOrder } from './src/sim.js'
 import { selectNurserySeed } from './src/park-plan.js'
 const initial = structuredClone(state)
 const reset = () => Object.assign(state, structuredClone(initial))
@@ -63,4 +65,16 @@ test('automation keeps recommended stock, avoids unfillable orders and keeps a c
   assert.equal(select({...order,daysLeft:11})?.spec.id,'oak')
   state.auto.plant=true; state.money=1000; state.nursery=[]
   autoTick(()=>plan,beds); assert.equal(state.money,685); assert.equal(state.nursery[0].spec.id,'birch')
+})
+
+
+test('new 11-day orders and remaining legacy 6-day orders survive save export/import', () => {
+  reset()
+  const fresh=newOrder(state.day), legacy={...newOrder(state.day),daysLeft:6}
+  state.orders.push(fresh,legacy)
+  const payload={format:'arboretum-save',version:1,data:snapshot({trees:[]})}
+  const parsed=parseSaveFile(JSON.stringify(payload),8,100)
+  assert.deepEqual(parsed.orders,[fresh,legacy])
+  fresh.daysLeft=12
+  assert.throws(()=>parseSaveFile(JSON.stringify(payload),8,100),/data/)
 })
