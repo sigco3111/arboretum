@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { state, spec, plantSeed, tick, seedlingPrice, sellSeedling, fulfillOrder, orderPayout, visitorCapacity, visitorInterval, visitorVisit, collectAdmission, attendanceWeek, autoTick, resetAutoPlantClock } from './src/sim.js'
+import { state, spec, plantSeed, tick, seedlingPrice, sellSeedling, fulfillOrder, orderPayout, visitorCapacity, visitorInterval, visitorVisit, premiumReady, premiumDemand, collectAdmission, attendanceWeek, autoTick, resetAutoPlantClock } from './src/sim.js'
 import { parseSaveFile } from './src/save-files.js'
 import { snapshot, newOrder } from './src/sim.js'
 import { selectNurserySeed } from './src/park-plan.js'
@@ -77,4 +77,19 @@ test('new 11-day orders and remaining legacy 6-day orders survive save export/im
   assert.deepEqual(parsed.orders,[fresh,legacy])
   fresh.daysLeft=12
   assert.throws(()=>parseSaveFile(JSON.stringify(payload),8,100),/data/)
+})
+
+
+test('a premium visit needs living trees, responds to price and keeps the agreed surcharge', () => {
+  reset(); state.unlockedZones.push('C')
+  const first=tree('oak','C'), second=tree('cherry','C')
+  assert.equal(premiumDemand([first]),0)
+  assert.equal(premiumReady([first,{...second,dead:true}]),false)
+  assert.equal(premiumReady([first,{...second,risk:true}]),false)
+  const demand=premiumDemand([first,second])
+  assert.ok(demand>0)
+  state.premiumTicket=8000
+  assert.ok(premiumDemand([first,second]) < demand)
+  assert.equal(visitorVisit([first,second],['C'],'clear',2000).gate,2000)
+  assert.equal(visitorVisit([first,second],['A'],'clear',2000).gate,0)
 })
