@@ -704,10 +704,20 @@ function loop() {
   UI.updateHUD(grove, visitors.list.length, weather)
   // The gate is a cutaway while its geometry would cover the visitor camera.
   world.entranceCover.visible = !follow.target || Math.hypot(focus.x - ENTRANCE.x, focus.z - ENTRANCE.z) > 10
-  const firstPerson = follow.mode === 'first' ? follow.target?.mesh : null
-  if (firstPerson) firstPerson.visible = false
+  const clippedVisitors = []
+  if (follow.target && follow.mode === 'first') {
+    for (const v of visitors.list) {
+      const {x, z} = v.mesh.position
+      const dx = x - camera.position.x, dz = z - camera.position.z
+      // Do not draw a head intersecting the lens in the tightly spaced entry line.
+      if (v.mesh.visible && (v === follow.target || dx*dx + dz*dz < 2.56)) {
+        v.mesh.visible = false
+        clippedVisitors.push(v.mesh)
+      }
+    }
+  }
   try { renderer.render(scene, camera) }
-  finally { if (firstPerson) firstPerson.visible = true }
+  finally { for (const mesh of clippedVisitors) mesh.visible = true }
 
   if (STATS) {
     const el = document.getElementById('err')
