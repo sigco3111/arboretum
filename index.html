@@ -54,6 +54,7 @@ body {
 }
 #status .row { display: flex; gap: 10px; margin-top: 3px; font-size: 12.5px; color: var(--ink-soft); }
 #status .row b { color: var(--ink); font-weight: 700; font-variant-numeric: tabular-nums; }
+#hud-tools { display:grid; justify-items:end; gap:5px; }
 #speed { display: flex; overflow: hidden; }
 #speed button {
   border: 0; background: var(--paper); color: var(--ink-soft);
@@ -243,8 +244,24 @@ body {
 #save-confirm h2 { font:700 18px 'Noto Serif KR',serif; }
 #save-confirm p { margin:8px 0 5px; font-size:13px; line-height:1.55; }
 #save-confirm .save-actions { margin-top:4px; }
+#follow-button, #follow-controls { pointer-events:auto; }
+#follow-button { padding:7px 10px; color:var(--green-deep); font:700 11px 'Noto Sans KR',sans-serif; cursor:pointer; }
+#follow-controls { position:fixed; z-index:12; left:12px; right:12px; width:max-content; max-width:calc(100% - 24px);
+  margin:auto; bottom:calc(env(safe-area-inset-bottom,0px) + 83px); display:grid; padding:6px; gap:3px; }
+#follow-button[hidden], #follow-controls[hidden] { display:none; }
+#follow-name { font-size:11px; font-weight:700; color:var(--green-deep); padding:1px 3px; }
+#follow-controls .save-actions { gap:4px; }
+#follow-controls .btn { min-height:38px; margin:0; padding:5px 6px; font-size:11px; }
+#follow-controls button[aria-pressed=true] { background:var(--green); color:white; border-color:var(--green-deep); }
 /* keep the save button and the speed controls clear of the planting prompt */
 #plant-banner { top:calc(env(safe-area-inset-top, 0px) + 105px); }
+@media(max-width:360px){
+  #hud { padding-inline:8px; gap:4px; }
+  #status { min-width:0; padding-inline:8px; }
+  #status .date { font-size:13px; }
+  #status .row { flex-wrap:wrap; column-gap:7px; row-gap:1px; font-size:11px; }
+  #speed button { padding:9px 10px; }
+}
 @media(prefers-reduced-motion:reduce){#sheet{animation:none}}
 </style>
 </head>
@@ -261,8 +278,11 @@ body {
     </div>
     <button type="button" id="save-status" aria-controls="sheet-wrap" aria-expanded="false">저장 관리 <strong id="save-label" aria-live="polite">· 준비 중</strong> <span aria-hidden="true">›</span></button>
   </div>
-  <div id="speed" class="plate">
-    <button data-s="0">ⅹ0</button><button data-s="1" class="on">ⅹ1</button><button data-s="3">ⅹ3</button>
+  <div id="hud-tools">
+    <div id="speed" class="plate">
+      <button data-s="0">ⅹ0</button><button data-s="1" class="on">ⅹ1</button><button data-s="3">ⅹ3</button>
+    </div>
+    <button type="button" id="follow-button" class="plate" aria-controls="follow-controls">방문객 시점</button>
   </div>
 </div>
 
@@ -272,6 +292,15 @@ body {
 </div>
 
 <div id="park-marker" hidden></div>
+<section class="plate" id="follow-controls" hidden aria-label="방문객 카메라">
+  <span id="follow-name" aria-live="polite"></span>
+  <div class="save-actions">
+    <button class="btn ghost" type="button" id="follow-first" aria-pressed="false">1인칭</button>
+    <button class="btn ghost" type="button" id="follow-third" aria-pressed="true">3인칭</button>
+    <button class="btn ghost" type="button" id="follow-next">다음 방문객</button>
+    <button class="btn ghost" type="button" id="follow-stop">지도 시점</button>
+  </div>
+</section>
 <div id="nav">
   <button id="nav-park"><span class="ico">🗺️</span>현황</button>
   <button id="nav-plant"><span class="ico">🌱</span>묘목장</button>
