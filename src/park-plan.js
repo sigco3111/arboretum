@@ -6,7 +6,7 @@ const themes = {
 }
 export const treesInZone = (trees, id) => trees.filter(t => t.zoneId === id)
 export function zonePull(trees, id, season) {
-  const local = treesInZone(trees, id)
+  const local = treesInZone(trees, id).filter(t => !t.dead)
   const kinds = new Set(local.map(t => t.spec.id)).size
   const seasonalIds = [['cherry','apple'], ['oak','birch','gum'], ['maple','rmaple','ash'], ['pine','spruce']][season]
   const seasonal = new Set(local.filter(t => t.stage >= 1 && seasonalIds.includes(t.spec.id)).map(t => t.spec.id)).size
@@ -38,7 +38,9 @@ function nextSite(zone, trees, trail, obstacles, radius) {
 }
 export function parkPlan({ zones, trees, trail, obstacles, radius, unlockedZones, unlockedSpecies, species, quietZones }) {
   return zones.filter(z=>unlockedZones.includes(z.id)).map(z=>{
-    const local=treesInZone(trees,z.id), types=new Set(local.map(t=>t.spec.id))
+    // dead standing trees still occupy their spot (nextSite spacing uses the
+    // full list) but no longer count as living species in the zone
+    const local=treesInZone(trees,z.id).filter(t=>!t.dead), types=new Set(local.map(t=>t.spec.id))
     const site=nextSite(z,trees,trail,obstacles,radius)
     const unmet=themes[z.id].findIndex(([,ids])=>!ids.some(id=>types.has(id)))
     const [reason, ids]=unmet<0 ? ['수종을 더 다양하게',species.map(s=>s.id)] : themes[z.id][unmet]

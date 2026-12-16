@@ -1,7 +1,7 @@
 import { parkPlan, selectTransplant, zonePull } from './park-plan.js'
 import { createParkMarker } from './park-marker.js'
 import { createVisitorCamera } from './visitor-camera.js'
-import { getHealth, nurseryIssue } from './forest-health.js'
+import { getHealth, nurseryIssue, careTree } from './forest-health.js'
 import { createSeasonParticles } from './season-particles.js'
 import { PILOT_ZONE, BUTTERFLY, CROW, wildlifeName, butterflyHabitat, crowHabitat, habitatStatus, seasonalHabitat, SQUIRREL, squirrelHabitat } from './ecology-rules.js'
 import { createEcologyView, createHabitatView } from './ecology-view.js'
@@ -13,7 +13,7 @@ import { SPECIES, Grove, buildModel, STAGE_DAYS, applySeasonTo, seasonEntries, a
 import { buildWorld, zoneAt, ZONES, NURSERY, PATHS, ENTRANCE, tintGround, PLOT } from './world.js'
 import { groundHeight } from './world-forest.js'
 import {
-  state, spec, seasonOf, seasonBlend, tick, autoTick, visitorCapacity, visitorVisit, zoneAppeal,
+  state, spec, zone, seasonOf, seasonBlend, tick, autoTick, visitorCapacity, visitorVisit, zoneAppeal,
   applySave, DAY_SECONDS, takeSeedling, plantSeed, checkCompRewards, recordWildlife, noteAttendance,
 } from './sim.js'
 import { VisitorSystem } from './visitors.js'
@@ -177,6 +177,7 @@ function refreshNursery() {
 
 function tickGrowth() {
   for (const rec of grove.trees) {
+    if (rec.dead) continue
     const age = state.day - rec.plantedDay
     const stage = age < STAGE_DAYS[0] ? 0 : age < STAGE_DAYS[0] + STAGE_DAYS[1] ? 1 : 2
     if (stage !== rec.stage) {
@@ -372,6 +373,15 @@ async function boot() {
       const rec = grove.add(spec(t.spec), t.stage, t.x, t.z, t.plantedDay)
       rec.zoneId = t.zoneId
       rec.y = groundHeight(t.x, t.z)
+      if (t.vitality !== undefined) rec.vitality = t.vitality
+      if (t.risk) rec.risk = true
+      if (t.careDay !== undefined) rec.careDay = t.careDay
+      if (t.dead) {
+        rec.dead = true
+        rec.deadDay = t.deadDay ?? 0
+        rec.keptHabitat = !!t.keptHabitat
+        grove.setCondition(rec, 'dead')
+      }
       grove._flush(rec.slot)
     }
     for (const n of nursery) {
@@ -394,6 +404,35 @@ async function boot() {
       clearSitePreview: () => { if (marker.previewedZone()) marker.clear() },
       plantFromNursery,
       refreshNursery,
+      careTree: (id) => {
+        const rec = grove.trees.find((t) => t.id === id)
+        if (!careTree(state, rec)) return false
+        UI.toast(`${rec.spec.ko}를 돌봤습니다`)
+        autosave()
+        return true
+      },
+      keepSnag: (id) => {
+        const rec = grove.trees.find((t) => t.id === id && t.dead)
+        if (!rec || rec.keptHabitat) return false
+        rec.keptHabitat = true
+        UI.toast(`${rec.spec.ko} 고목을 서식지로 보존합니다`)
+        autosave()
+        return true
+      },
+      clearSnag: (id) => {
+        const rec = grove.trees.find((t) => t.id === id && t.dead)
+        if (!rec) return false
+        const { x, z, zoneId } = rec
+        grove.remove(rec)
+        const plan = currentPlan().find((p) => p.zone.id === zoneId)
+        const s = plan?.suggested && spec(plan.suggested)
+        UI.setPlaceMode(null)
+        marker.clear()
+        focusPark(x, z)
+        UI.toast(s ? `고목을 치웠습니다. ${zone(zoneId).ko} 추천 수종: ${s.ko}` : '고목을 치웠습니다')
+        autosave()
+        return true
+      },
       addBuilding,
       addDonationBox,
       unlockZone: () => {},
@@ -429,6 +468,17 @@ async function boot() {
       if (PARAMS.has('squirrel')) state.quietZones[z.id] = true;
       const tree = grove.add(spec('oak'), 2, x + 5, zz - 2, -35)
       tree.zoneId = z.id; tree.y = groundHeight(tree.x, tree.z); grove._flush(tree.slot)
+    }
+    if (PARAMS.has('snag')) {
+      state.speed = 0
+      const atRisk = grove.add(spec('oak'), 2, x + 7, zz + 4, -35)
+      atRisk.zoneId = z.id; atRisk.y = groundHeight(atRisk.x, atRisk.z)
+      atRisk.vitality = 36; atRisk.risk = true
+      grove._flush(atRisk.slot)
+      const snag = grove.add(spec('birch'), 2, x - 7, zz - 4, -35)
+      snag.zoneId = z.id; snag.y = groundHeight(snag.x, snag.z)
+      snag.dead = true; snag.vitality = 0; snag.deadDay = Math.floor(state.day)
+      grove.setCondition(snag, 'dead')
     }
   }
   ecology = createEcologyView(scene, camera, (id, zoneId) => {
@@ -599,13 +649,25 @@ function loop() {
 
   const dtDays = sdt / DAY_SECONDS
   if (state.speed > 0) {
+    const lastEcologyDay = state.lastEcologyDay
     const events = tick(dtDays, grove.trees)
+    const newEcologyDay = lastEcologyDay !== state.lastEcologyDay
+    let treeAlert = false
     for (const ev of events) {
       if (ev.type === 'grade') UI.toast(`${ev.n.spec.ko} 묘목이 ${['일반', '우수', '최고급'][ev.n.grade]} 등급이 되었습니다`)
       else if (ev.type === 'ready') UI.toast(`${ev.n.spec.ko} 묘목이 다 자랐습니다 — 정원에 옮겨심거나 판매하세요`)
       else if (ev.type === 'order') UI.toast(`새 주문: ${spec(ev.o.specId).ko} ${ev.o.qty}개 · 보상 ${ev.o.reward.toLocaleString()}원`)
       else if (ev.type === 'expired') UI.toast(`주문 하나가 기한 만료로 사라졌습니다`)
+      else if (ev.type === 'risk') { UI.toast(`${zone(ev.rec.zoneId).ko}의 ${ev.rec.spec.ko}가 고사 위험입니다 · 수목원 현황에서 돌봐 주세요`); treeAlert = true }
+      else if (ev.type === 'dead') {
+        planKey = null
+        treeAlert = true
+        grove.setCondition(ev.rec, 'dead')
+        UI.toast(`${ev.rec.spec.ko}가 고사해 고목으로 남았습니다`)
+      }
     }
+    if (treeAlert) autosave()
+    if (newEcologyDay) UI.refreshForestSheets()
     tickGrowth()
     for (const r of checkCompRewards())
       UI.toast(`도감 ${r.label} 보상 +${r.money.toLocaleString()}원${r.rep ? ` · 평판 +${r.rep}` : ''}${r.title ? ` · 칭호 '${r.title}'` : ''}`)
@@ -677,10 +739,11 @@ function loop() {
     nextHabitatReview = now + 350
     let anchors = new Set()
     for (const id of state.unlockedZones) {
-      const anchor = grove.trees.find(t => t.zoneId === id && t.stage >= 1)
+      const anchor = grove.trees.find(t => t.zoneId === id && t.risk && !t.dead) || grove.trees.find(t => t.zoneId === id && t.stage >= 1 && !t.dead)
       if (anchor) anchors.add(anchor)
     }
     for (const rec of grove.trees) {
+      if (rec.dead) continue // snags keep their leafless dead habit
       const issue = getHealth(state,rec.zoneId).issue
       const condition = anchors.has(rec) ? issue === 'storm' ? 'storm' : issue === 'fire' ? 'charred' : issue === 'insects' ? 'insects' : weather.snow>.65 ? 'snow' : '' : ''
       grove.setCondition(rec,condition)

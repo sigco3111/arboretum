@@ -108,7 +108,7 @@ export function createHabitatView(scene) {
   return (habitats, weather, y) => {
     for (const [id, h] of Object.entries(habitats)) {
       let patch = patches.get(id)
-      const anchor = h.mature[0]
+      const anchor = h.shelter[0]
       if (anchor && h.moisture >= 58 && !patch) {
         const timber = createTree({ species: 'Mossy Fallen Timber' })
         const mist = new T.Sprite(new T.SpriteMaterial({ map: tex, transparent: true, opacity: 0.26, depthWrite: false }))

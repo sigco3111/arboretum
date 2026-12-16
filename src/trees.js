@@ -66,7 +66,7 @@ export function buildModel(spec, stage, seed = 7, bareBloom = false, condition =
       entry.leafMat = entry.leafMat || m.material
     else entry.barkMat = entry.barkMat || m.material
   })
-  if (!entry.leafMat) {
+  if (!entry.leafMat && condition !== 'dead') {
     // heuristic fallback: second child is foliage
     entry.barkMat = tree.children[0]?.material
     entry.leafMat = tree.children[1]?.material || entry.barkMat
@@ -178,7 +178,7 @@ export class Grove {
     this._nextId = 1
   }
   _slotFor(spec, stage, condition = '') {
-    const bareBloom = this.seasonal && spec.id === 'cherry' && (stage === 0 || !this.bloom)
+    const bareBloom = this.seasonal && condition !== 'dead' && spec.id === 'cherry' && (stage === 0 || !this.bloom)
     const key = spec.id + '|' + stage + (bareBloom ? '|leaves' : '') + (condition ? `|${condition}` : '')
     if (this.slots.has(key)) return this.slots.get(key)
     const model = buildModel(spec, stage, 7, bareBloom, condition)
@@ -258,6 +258,16 @@ export class Grove {
     if (rec.stage === stage) return
     this._moveToSlot(rec, rec.spec, stage)
   }
+  remove(rec) {
+    const slot = rec.slot
+    if (slot && slot.records[rec.slotIdx] === rec) {
+      slot.records.splice(rec.slotIdx, 1)
+      this._flush(slot)
+    }
+    const i = this.trees.indexOf(rec)
+    if (i !== -1) this.trees.splice(i, 1)
+    rec.slot = null
+  }
   // wind: update each model once
   updateWind(t, strength) {
     for (const { model } of this.slots.values()) model.tree.updateWind(t, strength)
@@ -266,7 +276,7 @@ export class Grove {
   applySeason(k, f) {
     if (this.seasonal && isCherryBloomSeason(k) !== this.bloom) {
       this.bloom = isCherryBloomSeason(k)
-      for (const rec of this.trees) if (rec.spec.id === 'cherry' && rec.stage >= 1) this._moveToSlot(rec, rec.spec, rec.stage)
+      for (const rec of this.trees) if (!rec.dead && rec.spec.id === 'cherry' && rec.stage >= 1) this._moveToSlot(rec, rec.spec, rec.stage)
     }
     applySeasonTo(
       [...this.slots.values()].map(({ model }) => ({

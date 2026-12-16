@@ -75,6 +75,7 @@ function toggleSheet(kind) {
 }
 export function openCompendium() { if (openKind !== 'comp') toggleSheet('comp'); else renderSheet() }
 export function rerenderIfOpen() { if (openKind) renderSheet() }
+export function refreshForestSheets() { if (openKind === 'park' || openKind === 'mgmt') renderSheet() }
 
 function renderSheet() {
   const body = $('sheet-body')
@@ -197,7 +198,9 @@ let selectedZone = 'A', nextDashboardUpdate = 0, metricsKey
 const pullLabel = (p) => p.quiet ? '조용한 서식지' : `산책 매력 ×${zonePull(ctx.grove.trees,p.zone.id,seasonOf(state.day)).toFixed(2)}`
 function parkMap() {
   const points=PATHS.trail.map(([x,z])=>`${x.toFixed(1)},${z.toFixed(1)}`).join(' ')
-  return `<svg viewBox="${-PLOT.w*.45} ${-PLOT.d*.39} ${PLOT.w*.9} ${PLOT.d*.8}" preserveAspectRatio="xMidYMid meet" class="park-map" role="img" aria-label="구역별 오늘 방문 동선. 색이 짙을수록 방문이 많습니다.">
+  const riskMarks=ctx.grove.trees.filter(t=>!t.dead&&t.risk).map(t=>`<g transform="translate(${t.x} ${t.z})"><circle r="3.5" fill="#a44e14" stroke="#fffdf4" stroke-width=".7"/><text y="2.1" text-anchor="middle" font-size="5.4" fill="#fffdf4" font-weight="800">!</text></g>`).join('')
+  const snagMarks=ctx.grove.trees.filter(t=>t.dead).map(t=>`<circle cx="${t.x}" cy="${t.z}" r="2.8" fill="#66503c" stroke="#efe7d4" stroke-width=".6"/>`).join('')
+  return `<svg viewBox="${-PLOT.w*.45} ${-PLOT.d*.39} ${PLOT.w*.9} ${PLOT.d*.8}" preserveAspectRatio="xMidYMid meet" class="park-map" role="img" aria-label="구역별 오늘 방문 동선. 색이 짙을수록 방문이 많습니다. 주황색 느낌표는 고사 위험, 갈색 점은 고목입니다.">
     <defs><pattern id="park-grid" width="8" height="8" patternUnits="userSpaceOnUse"><path d="M 0 8 L 0 0 8 0" fill="none" stroke="#bacbb4" stroke-width=".24"/></pattern></defs>
     <rect x="-500" y="-500" width="1000" height="1000" fill="url(#park-grid)"/>
     <polyline points="${points}" fill="none" stroke="#bfa579" stroke-width="1.8" stroke-linecap="round"/>
@@ -209,7 +212,7 @@ function parkMap() {
       ${open&&!quiet?`<path d="M ${fork[0]} ${fork[1]} L ${centerX} ${centerZ}" fill="none" stroke="#ac8a5c" stroke-width="1" stroke-dasharray="1.7 1.4"/>`:''}
       <text x="${centerX}" y="${centerZ-1}" text-anchor="middle" font-size="5.4" fill="#203e30" font-weight="700">${z.id} · ${z.ko}</text>
       <text data-zone-count="${z.id}" x="${centerX}" y="${centerZ+6.5}" text-anchor="middle" font-size="4.4" fill="#315341">${open ? quiet?'조용한 구역':'0회' : '미개방'}</text></g>`
-    }).join('')}</svg>`
+    }).join('')}${riskMarks}${snagMarks}</svg>`
 }
 function chart(week,key,label) {
   const peak=Math.max(1,...week.map(d=>d[key]))
@@ -238,6 +241,16 @@ export function refreshDashboard(now = performance.now()) {
     $('sheet-body').querySelector(`[data-zone-map="${z.id}"]`)?.setAttribute('fill-opacity',String(.18+count/top*.59))
   }
 }
+function treeCareSection() {
+  const risky=ctx.grove.trees.filter(t=>!t.dead&&t.risk), snags=ctx.grove.trees.filter(t=>t.dead)
+  if (!risky.length && !snags.length) return ''
+  const today=Math.floor(state.day)
+  const summary=[risky.length?`고사 위험 ${risky.length}그루`:'',snags.length?`고목 ${snags.length}그루`:''].filter(Boolean).join(' · ')
+  return `<section class="park-section park-care"><header><b>수목 건강</b><span>${summary}</span></header>
+    ${risky.map(t=>`<div class="care-row"><span><b>${t.spec.ko}</b> · ${zone(t.zoneId).ko} · 활력 ${Math.round(t.vitality ?? 100)}%</span><button type="button" class="btn ghost" data-care-tree="${t.id}" ${t.careDay===today?'disabled':''}>${t.careDay===today?'오늘 돌봄 완료':'돌봐 주기'}</button></div>`).join('')}
+    ${snags.map(t=>`<div class="care-row"><span><b>${t.spec.ko} 고목</b> · ${zone(t.zoneId).ko}${t.keptHabitat?' · 서식지로 보존 중':''}</span><span class="care-actions">${t.keptHabitat?'':`<button type="button" class="btn ghost" data-keep-snag="${t.id}">서식지로 보존</button>`}<button type="button" class="btn ghost" data-clear-snag="${t.id}">고목 치우기</button></span></div>`).join('')}
+    <p class="care-note">고사 위험이 뜨면 하루에 한 번 돌볼 수 있어요. 고목을 서식지로 남기거나, 치운 뒤 묘목장에서 키운 나무를 옮겨 심을 수 있어요.</p></section>`
+}
 function renderPark(body) {
   const plans=ctx.actions.currentPlan()
   const target=plans.find(p=>p.zone.id===selectedZone) || plans[0]
@@ -249,12 +262,15 @@ function renderPark(body) {
   const img=thumbs.get(s?.id)
   body.innerHTML=`<div class="park-panel"><div class="park-kpis" id="park-stats"></div>
     <section class="park-section"><header><b>최근 7일</b><span>오늘 · 오른쪽 끝</span></header><div class="park-charts" id="park-charts"></div></section>
-    <section class="park-section park-overview"><header><b>오늘의 발길</b><span>구역 방문 횟수</span></header>${parkMap()}
+    <section class="park-section park-overview"><header><b>오늘의 발길</b><span>구역 방문 횟수</span></header>${parkMap()}${ctx.grove.trees.some(t=>t.risk || t.dead)?'<p class="map-key"><span><i class="care-legend" aria-hidden="true">!</i> 고사 위험</span><span><i class="care-legend snag-legend" aria-hidden="true"></i> 고목</span></p>':''}
     <div class="park-tabs">${plans.map(p=>`<button type="button" aria-pressed="${p===target}" data-park-zone="${p.zone.id}">${p.zone.ko}</button>`).join('')}</div></section>
     <section class="park-target"><div class="park-target-portrait">${img?`<img alt="" src="${img}">`:'<span aria-hidden="true">✦</span>'}</div>
     <div class="park-target-copy"><em>${target.zone.ko} · ${target.local.length}그루 / ${target.types}종</em><b>${s?`${s.ko} 추천`:target.reason}</b><span>${s?target.reason+' · ':''}${s?(n?(n.growth>=2?'묘목 완성':'묘목장에서 키우는 중'):state.unlockedSpecies.includes(s.id)?'씨앗 준비 가능':'씨앗 개방 필요'):pullLabel(target)}</span></div>
-    <div class="park-target-actions"><button type="button" class="btn ghost" id="park-preview">${s?'지도에서 실루엣 보기':'지도에서 보기'}</button>${s?'<button type="button" class="btn" id="park-grow">묘목장으로</button>':''}</div></section></div>`
+    <div class="park-target-actions"><button type="button" class="btn ghost" id="park-preview">${s?'지도에서 실루엣 보기':'지도에서 보기'}</button>${s?'<button type="button" class="btn" id="park-grow">묘목장으로</button>':''}</div></section>${treeCareSection()}</div>`
   body.querySelectorAll('[data-park-zone]').forEach(b=>b.onclick=()=>{ selectedZone=b.dataset.parkZone; renderPark(body); body.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true}) })
+  body.querySelectorAll('[data-care-tree]').forEach(b=>b.onclick=()=>{ ctx.actions.careTree(Number(b.dataset.careTree)); rerenderIfOpen() })
+  body.querySelectorAll('[data-keep-snag]').forEach(b=>b.onclick=()=>{ if (ctx.actions.keepSnag(Number(b.dataset.keepSnag))) rerenderIfOpen() })
+  body.querySelectorAll('[data-clear-snag]').forEach(b=>b.onclick=()=>{ if (confirm('고목을 치울까요? 이 자리를 다시 심는 데 쓸 수 있어요.') && ctx.actions.clearSnag(Number(b.dataset.clearSnag))) closeSheet() })
   $('park-preview').onclick=()=>{ closeSheet(); ctx.actions.previewSite(selectedZone) }
   if (s) $('park-grow').onclick=()=>toggleSheet('plant')
   metricsKey=null; nextDashboardUpdate=0; refreshDashboard()
@@ -348,10 +364,10 @@ function renderComp(body) {
   }).join('')
   const wildlife = `<div class="mrow wildlife-log"><h3>생태 도감 <span class="val">${state.wildlife.length} / 5</span></h3>
       ${[BUTTERFLY, CROW, EAGLE, RABBIT, SQUIRREL].map(id => { const obs = state.wildlife.find(item => item.id === id); return `<p>${obs ? `✓ ${wildlifeName[id]} · ${zone(obs.zoneId).ko}에서 관찰` : `미발견 · ${wildlifeName[id]}`}</p>` }).join('')}
-      <p>${state.wildlife.some(x => x.id === BUTTERFLY) ? '다음 서식지 힌트: 서로 다른 성목 두 종을 키우고 경영에서 조용한 구역으로 지정하면, 맑은 날 까마귀가 찾아옵니다.' : `${zone(PILOT_ZONE).ko}에 어린나무 이상 벚나무가 있으면 맑은 봄날 나비가 찾아옵니다.`}</p></div>`
+      <p>${state.wildlife.some(x => x.id === BUTTERFLY) ? '다음 서식지 힌트: 조용한 구역에 서로 다른 성목 두 종, 또는 성목과 보존한 고목이 있으면 맑은 날 까마귀가 찾아옵니다.' : `${zone(PILOT_ZONE).ko}에 어린나무 이상 벚나무가 있으면 맑은 봄날 나비가 찾아옵니다.`}</p></div>`
   body.innerHTML = `${wildlife}<div class="mrow"><h3>수집 보상</h3>${rewardRows}</div><div class="comp-grid">` + SPECIES.map((s) => {
     const found = state.discovered.includes(s.id)
-    const count = ctx.grove.trees.filter((t) => t.spec.id === s.id).length
+    const count = ctx.grove.trees.filter((t) => t.spec.id === s.id && !t.dead).length
     if (!found)
       return `<div class="comp-item unknown"><div class="sil">?</div><div class="nm">미발견</div><div class="meta">${state.unlockedSpecies.includes(s.id) ? s.hint : '씨앗 상점에서 개방'}</div></div>`
     return `<div class="comp-item">
@@ -398,7 +414,7 @@ function renderMgmt(body) {
       <p>조용한 구역에는 손님이 새로 들르지 않고 산책로만 지나갑니다. 수목이 모이면 새가 찾아옵니다.</p>
       ${ZONES.filter(z => state.unlockedZones.includes(z.id)).map(z => {
         const h = habitatStatus(ctx.grove.trees, z.id, state.quietZones[z.id], recentRain(state.day)), health=getHealth(state,z.id)
-        return `<div class="habitat-zone"><div class="rowline"><strong>${z.ko}</strong><button class="btn ghost" data-quiet="${z.id}" aria-pressed="${h.quiet}">${h.quiet ? '조용한 구역 해제' : '조용한 구역 지정'}</button></div><p>성목 ${h.mature.length}그루 · ${h.diversity}종 · 습도 ${h.moisture}% · 숲 건강 ${health.score}%</p>
+        return `<div class="habitat-zone"><div class="rowline"><strong>${z.ko}</strong><button class="btn ghost" data-quiet="${z.id}" aria-pressed="${h.quiet}">${h.quiet ? '조용한 구역 해제' : '조용한 구역 지정'}</button></div><p>성목 ${h.mature.length}그루${h.snags.length ? ` · 보존 고목 ${h.snags.length}그루` : ''} · ${h.diversity}종 · 습도 ${h.moisture}% · 숲 건강 ${health.score}%</p>
           ${health.issue ? `<p class="stress-note">${stressNames[health.issue]} · ${stressHints[health.issue]}</p><button class="btn ghost" data-restore-forest="${z.id}" ${health.careDay===Math.floor(state.day)?'disabled':''}>${{drought:'물 주기',insects:'피해 관리',storm:'산책로 정리',fire:'복원 작업'}[health.issue]}</button>` : ''}</div>`
       }).join('')}
     </div>
@@ -434,7 +450,7 @@ function renderMgmt(body) {
       </div>${sellRows}</div>
   `
   body.querySelectorAll('[data-restore-forest]').forEach(btn => btn.onclick = () => {
-    if (!restoreForest(btn.dataset.restoreForest)) return
+    if (!restoreForest(btn.dataset.restoreForest, ctx.grove.trees)) return
     ctx.actions.save(); toast('숲이 회복되고 있습니다'); rerenderIfOpen()
   })
   body.querySelectorAll('[data-quiet]').forEach(btn => btn.onclick = () => {

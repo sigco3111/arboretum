@@ -46,12 +46,18 @@ export function parseSaveFile(text, bedCount, radius) {
       growth: x => number(x, 0, 2), moist: x => number(x, 0, 1), pest: x => number(x, 0, 1) }), bedCount)
       && new Set(v.map(n => n.slot)).size === v.length,
     trees: v => listed(v, t => pos(t, limit) && shape(t, { spec: species, stage: x => int(x, 0, 2),
-      zoneId: zone, plantedDay: x => number(x, -1000) }), 10000),
+      zoneId: zone, plantedDay: x => number(x, -1000) })
+      && (!Object.hasOwn(t, 'vitality') || number(t.vitality, 0, 100))
+      && (!Object.hasOwn(t, 'risk') || bool(t.risk))
+      && (!Object.hasOwn(t, 'careDay') || int(t.careDay, -1))
+      && (!Object.hasOwn(t, 'dead') || bool(t.dead))
+      && (!Object.hasOwn(t, 'deadDay') || int(t.deadDay))
+      && (!Object.hasOwn(t, 'keptHabitat') || bool(t.keptHabitat)), 10000),
   })
   if (!valid) throw new Error('data')
   // Copy only known keys, including in sections used in HTML or world lookups.
   const { buildings, auto, stats, trees, nursery, orders, wildlife, forestHealth, attendance } = data
-  const pick = (v, keys) => Object.fromEntries(keys.split(' ').map(k => [k, v[k]]))
+  const pick = (v, keys) => Object.fromEntries(keys.split(' ').filter(k => Object.hasOwn(v, k)).map(k => [k, v[k]]))
   const rows = (v, keys) => v.map(x => pick(x, keys))
   return {
     ...Object.fromEntries(Object.keys(data).filter(k => [
@@ -61,7 +67,7 @@ export function parseSaveFile(text, bedCount, radius) {
     ].includes(k)).map(k => [k, data[k]])),
     buildings: Object.fromEntries(['shop', 'cafe'].map(k => [k, bool(buildings[k]) ? buildings[k] : pick(buildings[k], 'x z')])),
     auto: pick(auto, 'on water plant sell'), stats: pick(stats, 'sold planted ordersDone'),
-    trees: rows(trees, 'spec stage x z zoneId plantedDay'), nursery: rows(nursery, 'slot spec grade growth moist pest'),
+    trees: rows(trees, 'spec stage x z zoneId plantedDay vitality risk careDay dead deadDay keptHabitat'), nursery: rows(nursery, 'slot spec grade growth moist pest'),
     orders: rows(orders, 'id specId grade qty daysLeft reward'), wildlife: rows(wildlife, 'id zoneId day'),
     forestHealth: Object.fromEntries(Object.entries(forestHealth).map(([id, h]) => [id, pick(h, 'score issue careDay')])),
     attendance: rows(attendance, 'day arrivals gate zones'),

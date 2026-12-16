@@ -165,12 +165,12 @@ export function fulfillOrder(o) {
 // appeal per zone: sum of tree appeal weighted by maturity
 export function zoneAppeal(zoneId, trees) {
   let a = 0
-  for (const t of trees) if (t.zoneId === zoneId) a += t.spec.appeal * (t.stage + 1) * (.55 + .45*getHealth(state,zoneId).score/100)
+  for (const t of trees) if (t.zoneId === zoneId && !t.dead) a += t.spec.appeal * (t.stage + 1) * (.55 + .45*getHealth(state,zoneId).score/100)
   return a
 }
 
 export function visitorCapacity(trees, weather = weatherAt(state.day).kind) {
-  const div = new Set(trees.map((t) => t.spec.id)).size
+  const div = new Set(trees.filter((t) => !t.dead).map((t) => t.spec.id)).size
   let cap = 4 + div * 1.5 + state.reputation * 0.25
   cap += state.unlockedZones.filter(id=>!state.quietZones[id]).reduce((total,id)=>total+(zonePull(trees,id,seasonOf(state.day))-1)*2,0)
   cap *= Math.max(0.25, 1 - (state.admission - 800) / 4000)
@@ -201,7 +201,7 @@ export function attendanceWeek() {
 
 // per-visitor visit result: spend + satisfaction (satisfaction feeds reputation)
 export function visitorVisit(trees, visitedZoneIds, weather = weatherAt(state.day).kind) {
-  const div = new Set(trees.map((t) => t.spec.id)).size
+  const div = new Set(trees.filter((t) => !t.dead).map((t) => t.spec.id)).size
   let sat = 50 + Math.min(30, visitedZoneIds.reduce((s, id) => s + zoneAppeal(id, trees), 0) * 0.8)
   sat += Math.min(10, div * 1.2)
   sat -= Math.max(0, (state.admission - 800) / 4000) * 35
@@ -227,7 +227,7 @@ export function visitorVisit(trees, visitedZoneIds, weather = weatherAt(state.da
 export function tick(dtDays, trees) {
   const events = []
   state.day += dtDays
-  tickForestHealth(state,trees,state.day)
+  tickForestHealth(state,trees,state.day,events)
   tickNursery(dtDays, events)
   tickOrders(dtDays, events)
   // order board refills slowly
@@ -237,15 +237,15 @@ export function tick(dtDays, trees) {
     events.push({ type: 'order', o })
   }
   // reputation drift toward diversity-based baseline
-  const div = new Set(trees.map((t) => t.spec.id)).size
-  const baseline = Math.min(60, div * 5 + Math.floor(trees.filter((t) => t.stage === 2).length / 3))
+  const div = new Set(trees.filter((t) => !t.dead).map((t) => t.spec.id)).size
+  const baseline = Math.min(60, div * 5 + Math.floor(trees.filter((t) => !t.dead && t.stage === 2).length / 3))
   state.reputation += (baseline - state.reputation) * Math.min(1, dtDays * 0.05)
   // growth stages for planted trees are handled by grove caller (needs recs)
   return events
 }
 
 // ---------- bulk / watering helpers ----------
-export const restoreForest = (id) => careForest(state,id)
+export const restoreForest = (id, trees) => careForest(state,id,trees)
 export function waterSeedling(n) { n.moist = 1 }
 export function waterAll() {
   let c = 0
@@ -313,6 +313,8 @@ export function snapshot(grove) {
     ...state,
     trees: grove.trees.map((t) => ({
       spec: t.spec.id, stage: t.stage, x: t.x, z: t.z, zoneId: t.zoneId, plantedDay: t.plantedDay,
+      vitality: t.vitality ?? 100, risk: !!t.risk, careDay: t.careDay ?? -1,
+      dead: !!t.dead, deadDay: t.deadDay ?? 0, keptHabitat: !!t.keptHabitat,
     })),
     nursery: state.nursery.map((n) => ({ slot: n.slot, spec: n.spec.id, grade: n.grade, growth: n.growth, moist: n.moist, pest: n.pest || 0 })),
   }

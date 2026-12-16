@@ -17,7 +17,7 @@ export function createSeasonParticles(scene) {
   return (season, trees, x, z, dt) => {
     obj.visible = false
     if (season === 3) return
-    const anchor = trees.find(tree => tree.stage > 0 && (season !== 0 || tree.spec.id === 'cherry') && Math.hypot(tree.x-x,tree.z-z)<28)
+    const anchor = trees.find(tree => !tree.dead && tree.stage > 0 && (season !== 0 || tree.spec.id === 'cherry') && Math.hypot(tree.x-x,tree.z-z)<28)
     if (!anchor) return
     obj.visible = true; t += dt
     material.color.setHex(season===0?0xf5a4c2:season===1?0xf5e08b:0xd89a57)
