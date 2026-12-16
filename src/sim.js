@@ -182,14 +182,23 @@ export function visitorCapacity(trees, weather = weatherAt(state.day).kind) {
   const view = publicPlantings(trees)
   const diversity = new Set(view.map(t => t.spec.id)).size
   const pull = state.unlockedZones.filter(id=>!state.quietZones[id]).reduce((total,id)=>total+(zonePull(view,id,seasonOf(state.day))-1),0)
-  const appeal = (1.6 + diversity * 1.05 + pull * 1.9 + (diversity ? state.reputation * .085 : 0))
+  const appeal = (1.6 + diversity * 1.05 + pull * 1.9 + (diversity ? state.reputation * .045 : 0))
     * (state.buildings.shop ? 1.12 : 1) * (state.buildings.cafe ? 1.16 : 1)
-  return Math.min(18, Math.max(1, Math.floor(appeal * ticketDemand() * weatherAttendance(weather))))
+  return Math.min(14, Math.max(1, Math.floor(appeal * ticketDemand() * weatherAttendance(weather))))
 }
 // Keep a small trail-only income to recover from low funds; public planting
 // improves both arrival pace and how many people can be in the park at once.
 export function visitorInterval(cap, weather, roll = Math.random()) {
-  return (18 + roll * 8) / ((1 + (cap - 1) * .30) * weatherAttendance(weather) * Math.min(1.3, ticketDemand()))
+  return (18 + roll * 8) / (Math.min(2.0, 1 + (cap - 1) * .13) * weatherAttendance(weather) * Math.min(1.3, ticketDemand()))
+}
+// A premium detour is optional, and an empty scenic area should not
+// earn a premium. Already unlocked zones retain their planting access.
+export function premiumReady(trees) {
+  return trees.filter(t=>t.zoneId==='C' && !t.dead && !t.risk).length >= 2
+}
+export function premiumDemand(trees) {
+  if (!premiumReady(trees)) return 0
+  return .8 * Math.exp(-state.premiumTicket / 2700)
 }
 export function collectAdmission(price) {
   noteAttendance('arrivals', 1)
@@ -219,7 +228,7 @@ export function attendanceWeek() {
 }
 
 // per-visitor visit result: spend + satisfaction (satisfaction feeds reputation)
-export function visitorVisit(trees, visitedZoneIds, weather = weatherAt(state.day).kind) {
+export function visitorVisit(trees, visitedZoneIds, weather = weatherAt(state.day).kind, premiumPrice = state.premiumTicket) {
   const div = new Set(trees.filter((t) => !t.dead).map((t) => t.spec.id)).size
   let sat = 50 + Math.min(30, visitedZoneIds.reduce((s, id) => s + zoneAppeal(id, trees), 0) * 0.8)
   sat += Math.min(10, div * 1.2)
@@ -230,7 +239,7 @@ export function visitorVisit(trees, visitedZoneIds, weather = weatherAt(state.da
 
   let spend = 0
   for (const id of visitedZoneIds) {
-    if (zone(id).premium) spend += state.premiumTicket
+    if (zone(id).premium) spend += premiumPrice
     if (state.donationBoxes[id] && sat > 55)
       spend += Math.round(Math.min(1200, 120 + zoneAppeal(id, trees) * 8) * (0.6 + Math.random() * 0.8))
   }
@@ -239,7 +248,7 @@ export function visitorVisit(trees, visitedZoneIds, weather = weatherAt(state.da
   const rainy = weather === 'rain'
   if (state.buildings.cafe && Math.random() < (rainy ? 0.54 : 0.3) + sat / 200)
     spend += Math.round((900 + sat * 5) * (rainy ? 1.16 : 1))
-  return { spend, sat, gate: visitedZoneIds.filter(id=>zone(id).premium).length*state.premiumTicket }
+  return { spend, sat, gate: visitedZoneIds.filter(id=>zone(id).premium).length*premiumPrice }
 }
 
 // ---------- main tick (dtDays fractional game days) ----------

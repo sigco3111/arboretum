@@ -13,7 +13,7 @@ import { SPECIES, Grove, buildModel, STAGE_DAYS, applySeasonTo, seasonEntries, a
 import { buildWorld, zoneAt, ZONES, NURSERY, PATHS, ENTRANCE, tintGround, PLOT } from './world.js'
 import { groundHeight } from './world-forest.js'
 import {
-  state, spec, zone, seasonOf, seasonBlend, tick, autoTick, visitorCapacity, visitorVisit, visitorInterval, collectAdmission, zoneAppeal,
+  state, spec, zone, seasonOf, seasonBlend, tick, autoTick, visitorCapacity, visitorVisit, visitorInterval, collectAdmission, premiumDemand, zoneAppeal,
   applySave, DAY_SECONDS, takeSeedling, plantSeed, checkCompRewards, recordWildlife, noteAttendance,
 } from './sim.js'
 import { VisitorSystem } from './visitors.js'
@@ -588,8 +588,8 @@ function startFollow(view, advance = false) {
 // ---------- visitors ----------
 let spawnTimer = 0, spawnPending = false, lastAdmission
 function spawnVisitor() {
-  const price = state.admission
-  const open = ZONES.filter((z) => state.unlockedZones.includes(z.id) && !state.quietZones[z.id])
+  const price = state.admission, premiumPrice = state.premiumTicket
+  const open = ZONES.filter((z) => state.unlockedZones.includes(z.id) && !state.quietZones[z.id] && (!z.premium || Math.random() < premiumDemand(grove.trees)))
   const pick=(zones)=>{
     const weighted=zones.map(z=>zonePull(grove.trees,z.id,seasonOf(state.day)))
     let r=Math.random()*weighted.reduce((a,b)=>a+b,0)
@@ -600,7 +600,7 @@ function spawnVisitor() {
     const other = open.filter((z) => z !== picks[0])
     picks.push(pick(other))
   }
-  return visitors.spawn(picks).then(v => { if (v) collectAdmission(price) })
+  return visitors.spawn(picks).then(v => { if (v) { v.premiumPrice = premiumPrice; collectAdmission(price) } })
 }
 function tickVisitorFlow(dt, weather) {
   const cap = visitorCapacity(grove.trees, weather.kind)
@@ -622,7 +622,7 @@ function tickVisitorFlow(dt, weather) {
   if (follow.target?.done) stopFollow('departed')
   else if (follow.target) UI.showVisitorFollow({ mode: follow.mode, id: follow.target.id, canAdvance: visitors.list.length > 1 })
   for (const v of visitors.drainFinished()) {
-    const { spend, sat, gate } = visitorVisit(grove.trees, v.visited, weather.kind)
+    const { spend, sat, gate } = visitorVisit(grove.trees, v.visited, weather.kind, v.premiumPrice)
     noteAttendance('gate',gate)
     state.money += spend
     state.totalEarned += spend

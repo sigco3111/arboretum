@@ -9,7 +9,7 @@ import { MAX_SAVE_BYTES } from './save-files.js'
 import {
   state, spec, zone, SEASONS, yearOf, dayOfSeason, GRADES, COMP_REWARDS,
   plantSeed, sellSeedling, fulfillOrder, orderStock, orderPayout, visitorCapacity, restoreForest, seasonOf,
-  waterSeedling, waterAll, plantAllBeds, sellReady, seedlingPrice, attendanceWeek,
+  waterSeedling, waterAll, plantAllBeds, sellReady, seedlingPrice, attendanceWeek, premiumReady,
 } from './sim.js'
 
 const $ = (id) => document.getElementById(id)
@@ -425,7 +425,7 @@ function renderMgmt(body) {
 
     <div class="mrow"><h3>하늘 정원(C) 프리미엄 티켓 <span class="val">${won(state.premiumTicket)}</span></h3>
       <input type="range" id="m-prem" min="0" max="8000" step="500" value="${state.premiumTicket}" ${state.unlockedZones.includes('C') ? '' : 'disabled'}>
-      <p>${state.unlockedZones.includes('C') ? 'C 구역 입장에 추가로 받습니다.' : 'C 구역 개방 후 설정할 수 있습니다.'}</p></div>
+      <p>${state.unlockedZones.includes('C') ? (premiumReady(ctx.grove.trees) ? '정원을 찾는 손님만 추가 요금을 냅니다. 티켓이 비쌀수록 들르는 손님이 줄어요.' : '건강한 나무를 2그루 이상 심으면 하늘 정원에 손님이 찾아옵니다.') : 'C 구역 개방 후 설정할 수 있습니다.'}</p></div>
 
     <div class="mrow"><h3>시설</h3>
       <p>놓을 자리를 직접 고릅니다. 매점: 방문객 15% 증가, 도감 수집이 많을수록 기념품 매출 증가 · 카페: 20% 증가, 비 오는 날엔 손님 한 사람당 카페 지출 증가</p>
